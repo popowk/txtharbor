@@ -1,0 +1,28 @@
+name: TxtHarbor checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check PHP syntax and run isolated tests
+        run: |
+          php --version
+          for file in *.php inc/*.php tools/*.php tests/*.php; do php -l "$file"; done
+          for test in tests/*_regression.php; do php "$test"; done
+      - name: Check browser scripts and build the update
+        run: |
+          for file in inc/*.js; do node --check "$file"; done
+          node tests/ui_regression.js
+          python3 tools/build_release.py
