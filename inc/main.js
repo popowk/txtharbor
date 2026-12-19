@@ -7,7 +7,6 @@
 * 声明：仅供代码爱好者学习交流，禁用于商业目的，请保留此版权信息
 */
 
-
 var main = null;
 var htmlbody = parent != null && parent != self ? window.parent: window.self;
 var listenTimeout = null;
@@ -50,9 +49,7 @@ main = {
 		}
         var callback = typeof fun === 'function' ? fun : function() {
             // Preserve legacy known navigation/close actions, but never eval strings.
-            if (fun === 'htmlbody.location.reload();') htmlbody.location.reload();
-            else if (fun === 'main.delSubmitSafe()' || fun === undefined || fun === null) main.delSubmitSafe();
-            else if (fun === 'htmlbody.location.reload()') htmlbody.location.reload();
+            if (fun === 'htmlbody.location.reload();' || fun === 'htmlbody.location.reload()') htmlbody.location.reload();
             else main.delSubmitSafe();
         };
         listenTimeout = setTimeout(callback, T);
@@ -75,7 +72,7 @@ main = {
 
 		htmlbody.document.getElementById('submit_safe_in2').onmousedown = function() {
 			htmlbody.document.getElementById('submit_safe_in22').innerHTML = '&#x6B63;&#x5728;&#x5173;&#x95ED; &#x2026;';
-			listenTimeout = setTimeout(this.delSubmitSafe, 1500);
+			listenTimeout = setTimeout(main.delSubmitSafe, 1500);
 		};
 	},
 
@@ -99,20 +96,6 @@ main = {
     	return Array.from ? Array.from(str).length : str.length
 	},
 
-	/*
-	strlen: function(text) {
-		var len = 0;
-		for (var i = 0; i < text.length; ++i) {
-			if (text.charCodeAt(i) > 127 || text.charCodeAt(i) == 94) {
-				len += 2;
-			} else {
-				len++;
-			}
-		}
-		return len;
-	},
-	*/
-	
 	postChk: function() {
 		var s = document.getElementById('subject');
 		var min_word_count = this.minWordCount != 'undefined' && !isNaN(this.minWordCount) && this.minWordCount > 0 ? this.minWordCount : 7;
@@ -122,13 +105,13 @@ main = {
 				var len1 = this.strlen(str1);
 				if (len1 < min_word_count) {
 					this.addSubmitSafe_('i', '留言题目请' + min_word_count + '个字符起');
-					//s.focus();
+
 					s.style.backgroundColor = '#FFFD45';
 					return false;
 				}
 				if (len1 > this.maxSubjectWordCount) {
 					this.addSubmitSafe_('i', '请缩短你的留言题目至100字符以下。现在为' + len1 + '字符，大约得减' + (len1 - this.maxSubjectWordCount) + '字符');
-					//s.focus();
+
 					s.style.backgroundColor = '#FFFD45';
 					return false;
 				}
@@ -140,14 +123,14 @@ main = {
 			var len2 = this.strlen(str2);
 			if (str2.trim() === '' || len2 < min_word_count) {
 				this.addSubmitSafe_('i', '留言内容请' + min_word_count + '个字符起');
-				//c.focus();
+
 				c.style.backgroundColor = '#FFFD45';
 				return false;
 			}
 
 			if (len2 > this.maxContentWordCount) {
 				this.addSubmitSafe_('i', '请缩短你的留言内容至' + this.maxContentWordCount + '字符以下。现在为' + len2 + '字符，大约得减' + (len2 - this.maxContentWordCount) + '字符');
-				//c.focus();
+
 				c.style.backgroundColor = '#FFFD45';
 				return false;
 			}
@@ -157,7 +140,7 @@ main = {
 			var str3 = i.value.replace(/[\u200b-\u200f\uFEFF\u202a-\u202e]/ig, '').replace(/^\s+|\s+$/g, '');
 			if (str3 == '' || (str3 != '' && str3 != this.getCookie('regimcode_162100bbs'))) {
 				this.addSubmitSafe_('i', (str3 == '' ? '验证码不能空！' : '验证码不符！'));
-				//i.focus();
+
 				i.style.backgroundColor = '#FFFD45';
 				return false;
 			} else {
@@ -233,7 +216,7 @@ main = {
         var c = document.getElementById(id);
         var counter = document.getElementById('max_words_' + id);
         if (!c || !counter) return;
-        var len = Array.from ? Array.from(c.value).length : c.value.length;
+        var len = this.strlen(c.value);
         counter.textContent = len + ' / ' + limit + ' 字符';
         counter.classList.toggle('over-limit', len > limit);
     },
@@ -447,32 +430,6 @@ main = {
 	},
 
 };
-
-
-
-
-window.beforeunload = window.onunload = function() {
-	main = null;
-	htmlbody = null;
-	listenTimeout = null;
-};
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /* v1.5.7: opt-in remote image preview and accessible long-entry folding. */
 (function() {

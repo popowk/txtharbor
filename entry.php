@@ -122,7 +122,6 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                         $record['edited_at']=time();$record['pinned']=!empty($_POST['pinned']);$record['expires_at']=$expiration;
                         if($mode==='set')$record['password_hash']=$newhash;
                         elseif($mode==='remove')unset($record['password_hash']);
-                        if(!isset($record['media']))$record['media']=array(); // future cloud references only
                         $all[$entry['id']]=$record;return $all;
                     });
                     if ($mode==='set' && is_string($newhash) && $newhash!=='') {

@@ -78,14 +78,17 @@ function th_update_version() {
     $file = dirname(__DIR__) . '/VERSION';
     return is_file($file) ? trim((string)@file_get_contents($file)) : '0.0.0';
 }
+function th_update_components() {
+    return array('0.php','admin.php','index.php','run.php','write.php',
+        'update.php','entry.php','inc/admin_auth.php','inc/admin_login.php',
+        'inc/entries.php','inc/entry_view.php','inc/main.js',
+        'inc/entries.css','inc/theme.css','inc/github_update.php');
+}
 /** Check all required running components, not just the VERSION text file.
  * Does not touch passwords, database bytes or user data. */
 function th_runtime_health() {
     $version = th_update_version();
-    $components = array('0.php','admin.php','index.php','run.php','write.php',
-        'update.php','entry.php','inc/admin_auth.php','inc/admin_login.php',
-        'inc/entries.php','inc/entry_view.php','inc/main.js',
-        'inc/entries.css','inc/theme.css','inc/github_update.php');
+    $components = th_update_components();
     $issues = array();
     if (!preg_match('/^\d+\.\d+\.\d+$/D',$version)) $issues[]='VERSION';
     foreach ($components as $name) {
@@ -221,7 +224,7 @@ function th_update_install($settings, &$error, $repair = false) {
     if ($zip->open($temp) !== true) { @unlink($temp); $error = '升级包不是有效 ZIP。'; return false; }
     $allow = array_fill_keys(array('0.php', 'admin.php', 'index.php', 'run.php', 'write.php', 'update.php', 'VERSION',
         'inc/main.js', 'inc/theme.js', 'inc/style.css', 'inc/modern.css', 'inc/theme.css', 'inc/content.php', 'inc/imcode.html', 'inc/github_update.php', 'inc/admin_auth.php', 'inc/admin_login.php', 'inc/entries.php', 'inc/entry_view.php',
-        'inc/markdown.php', 'inc/entries.css', 'inc/media_store.php', 'entry.php', 'data/.htaccess'), true);
+        'inc/markdown.php', 'inc/entries.css', 'entry.php', 'data/.htaccess'), true);
     $files = array();
     for ($i = 0; $i < $zip->numFiles; $i++) {
         $name = $zip->getNameIndex($i);
@@ -246,11 +249,7 @@ function th_update_install($settings, &$error, $repair = false) {
     // Guard against release assets that mix file versions. A repair install
     // must never confirm success from VERSION alone.
     if (version_compare($release['version'],'1.5.3','>=')) {
-        $required = array('0.php','admin.php','index.php','run.php','write.php',
-            'update.php','entry.php','inc/admin_auth.php','inc/admin_login.php',
-            'inc/entries.php','inc/entry_view.php','inc/main.js',
-            'inc/entries.css','inc/theme.css','inc/github_update.php');
-        foreach ($required as $component) {
+        foreach (th_update_components() as $component) {
             if (!isset($files[$component]) ||
                 strpos(substr($files[$component],0,512),'TxtHarbor-build:'.$release['version']) === false) {
                 $error = '升级包缺少对应版本的核心文件：'.$component;

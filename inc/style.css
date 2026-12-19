@@ -34,8 +34,7 @@ form { padding-left:8px; padding-right:8px; }
 .nav { padding:8px 12px; margin-bottom:8px; }
 .nav label.yellowbg { margin-left:12px; }
 .nav #subarea { padding:0; }
-#manage { width:100%; text-align:center; }
-#manage.nav_bar { position:fixed; top:0; left:0; z-index:1;  margin:0;  }
+#manage { width:100%; text-align:center; position:sticky; top:0; z-index:2; }
 #manage .body { background-color:rgba(0,0,0,0.6); }
 #manage .body#manage_area { background-color:rgba(102,102,102,0.6); }
 .title { display:none; background-color:#6699CC; }
@@ -105,29 +104,8 @@ form { padding-left:8px; padding-right:8px; }
 .texts { padding:12px; }
 .text { font-size:112.50%; overflow-y:auto !important; overflow:auto; overflow-x:hidden; word-break:break-all; word-wrap:break-word; white-space:normal; }
 .text p { text-indent:2em; /*margin-top:0.5em; margin-bottom:0.5em;*/ }
-.ad_reply { }
 .ad_reply strong { font-size:87.5%; line-height:100%; padding:5px 10px; color:#FFFFFF; background-color:#B8CFE6; display:inline-block; *display:inline; *zoom:1; vertical-align:middle; border-radius:11px; -o-border-radius:11px; -ms-border-radius:11px; -moz-border-radius:11px; -webkit-border-radius:11px; -o-border-bottom-right-radius:0px; -ms-border-bottom-right-radius:0px; -webkit-border-bottom-right-radius:0px; -moz-border-bottom-right-radius:0px; border-bottom-right-radius:0px; }
 .ad_reply .text { color:#336699; font-size:93.75%; line-height:150%; /* background-color:#FFFFCC; border-radius:7px; -o-border-radius:7px; -ms-border-radius:7px; -webkit-border-radius:7px; -moz-border-radius:7px; display:inline-block; *display:inline; *zoom:1; vertical-align:middle; */ }
-.text::-webkit-scrollbar { width:16px; height:0 }
-.text::-webkit-scrollbar { background-image:url(../img/scroll_more.gif); background-position:50% 50%; background-repeat:no-repeat }
-.text::-webkit-scrollbar-button { display:none; width:16px; height:11px; background-color:#F1F1F1 }
-.ad_reply .text::-webkit-scrollbar { background-image:url(../img/scroll_more_re.gif) }
-.text::-webkit-scrollbar-thumb { background:none }
-.text::-webkit-scrollbar-track { background:none }
-.text::-webkit-scrollbar-track-piece:vertical:start { background:none }
-.text::-webkit-scrollbar-track-piece:vertical:end { background:none }
-.text:hover::-webkit-scrollbar-thumb { background:#858585; border:5px #F1F1F1 solid; border-radius:16px; -o-border-radius:16px; -ms-border-radius:16px; -webkit-border-radius:16px; -moz-border-radius:16px }
-.text:hover::-webkit-scrollbar-track { background:#F1F1F1 }
-.text:hover::-webkit-scrollbar-button { display:inline; background-repeat:no-repeat }
-.text:hover::-webkit-scrollbar-button:decrement { background-image:url(../img/triangle_start.gif); background-position:center 100% }
-.text:hover::-webkit-scrollbar-button:increment { background-image:url(../img/triangle_end.gif); background-position:center 0 }
-@media screen and (orientation:portrait) and (max-device-width:600px),screen and (orientation:landscape) and (max-device-width:800px) {
-	.text:hover::-webkit-scrollbar-button { display:none }
-	.text:hover::-webkit-scrollbar-thumb { border-top:none; border-bottom:none; border-left:6px #FFFFFF solid; border-right:6px #FFFFFF solid; border-radius:7px; -o-border-radius:7px; -ms-border-radius:7px; -webkit-border-radius:7px; -moz-border-radius:7px }
-	.text:hover::-webkit-scrollbar-track { background:#FFFFFF }
-	.text:hover::-webkit-scrollbar-track-piece:vertical:start { background:#F8E8E8; border-top:none; border-bottom:none; border-left:6px #FFFFFF solid; border-right:6px #FFFFFF solid; border-radius:7px; -o-border-radius:7px; -ms-border-radius:7px; -webkit-border-radius:7px; -moz-border-radius:7px }
-	.text:hover::-webkit-scrollbar-track-piece:vertical:end { background:#E8F3F8; border-top:none; border-bottom:none; border-left:6px #FFFFFF solid; border-right:6px #FFFFFF solid; border-radius:7px; -o-border-radius:7px; -ms-border-radius:7px; -webkit-border-radius:7px; -moz-border-radius:7px }
-}
 fieldset { padding:12px; color:#996600; font-weight:bold; border:1px #CCCCCC solid; margin-bottom:12px; }
 #replydiv { margin:12px; zoom:1; }
 #replydiv:after { content:""; clear:both; display:block; height:1px; overflow:hidden; }
@@ -165,5 +143,3 @@ input#subject, input#imcode, textarea#content { font-size:112.50%; }
 	#subarea label { padding:15px; }
 	#subarea label span { writing-mode:vertical-rl; writing-mode:tb-rl; -ms-writing-mode:vertical-rl; -webkit-writing-mode:vertical-rl; }
 }
-
-

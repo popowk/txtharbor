@@ -66,11 +66,9 @@ header('Content-Type: text/html; charset=UTF-8');
 
 // The editor uses an explicit JSON acknowledgement, while the original
 // iframe-based administrative actions continue to use the legacy response.
-$ajax_write = isset($_POST['act'], $_POST['ajax']) &&
-    $_POST['act'] === 'write' && $_POST['ajax'] === '1';
 function write_finish($ok, $message, $url = '', $status = 400, $share_url = '') {
-    global $ajax_write;
-    if ($ajax_write) {
+    global $th_json_post;
+    if ($th_json_post) {
         $GLOBALS['th_json_answer_sent'] = true;
         if (ob_get_level() > 0) @ob_end_clean();
         http_response_code($ok ? 200 : $status);
@@ -141,22 +139,11 @@ function deldir($dir, $keep_root=false) {
   }
 }
 
-//过滤
-function s_rand($l) {
-  $rand = '';
-  $c = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ-abcdefghijklmnopqrstuvwxyz_0123456789';
-  $n = strlen($c) - 1;
-  for ($i = 0; $i < $l; $i++) {
-    $rand .= $c[mt_rand(0, $n)];
-  }
-  return strtolower($rand);
-}
-
 //过滤提交
-function text_filter($text, $br = '>', $no_filter_key = true) {
+function text_filter($text, $br = '>') {
 	$text = stripslashes($text);
 	$text = preg_replace('/&#820[3-7];|&lrm;|&rlm;|&#x200[e-f];|&#x202[a-e];|&#xFEFF;/i', '', $text);
-	//$text = htmlspecialchars($text, ENT_NOQUOTES | ENT_XHTML, "gb2312");
+
 	$text = str_replace('&', '&amp;', $text);
 	$text = str_replace('<', '&lt;', $text);
 	$text = str_replace('>', '&gt;', $text);
@@ -165,15 +152,8 @@ function text_filter($text, $br = '>', $no_filter_key = true) {
 	$text = preg_replace('/(\s+|\&nbsp\;||	)+/', ' ', $text);
 	$text = trim($text);
 	$text = str_replace('|', '&#124;', $text);
-	//$text = str_replace('\'', '&#039;', $text);
-	//$text = preg_replace('/[\r\n]+/', '<br />', $text);
-	//$text = str_replace('\\', '&#92;', $text);
-	//$text = str_replace('?', '&#63;', $text);
-	//$text = str_replace('*', '&#42;', $text);
-	//$text = str_replace(':', '&#58;', $text);
-	if ($no_filter_key == true) {
-		filter_badwords($text);
-	}
+
+	filter_badwords($text);
 	return $text;
 }
 //内容提交检查
@@ -230,18 +210,13 @@ function filter_badwords($text) {
 	}
 }
 
-//锁定文件
+// Retry per handle. Never proceed on an unlocked stream.
 function f_lock($fp) {
-	static $step_lock = 0;
-	if ($step_lock >= 3) {
-		return false;
-	}
-	if (!flock($fp, LOCK_EX | LOCK_NB)) {
-		$step_lock++;
-		sleep(2);
-		f_lock($fp);
-	}
-	return true;
+    for ($attempt = 0; $attempt < 3; ++$attempt) {
+        if (flock($fp, LOCK_EX | LOCK_NB)) return true;
+        if ($attempt < 2) sleep(2);
+    }
+    return false;
 }
 
 //定位写文件
@@ -270,7 +245,7 @@ function find_space($strlen) {
 	global $GET_POS, $DEL_SPA;
 	$DEL_SPA = array();
 	if ($fp = @fopen('data/space.txt', 'rb')) {
-		f_lock($fp);
+        if (!f_lock($fp)) { fclose($fp); throw new RuntimeException('无法锁定空闲空间索引'); }
 		while (!feof($fp)) {
     	    if ($line = fread($fp, INDEX_WIDTH)) { //一步一步
 				$here = ftell($fp) - INDEX_WIDTH;
@@ -318,8 +293,8 @@ function comb_space() {
 	$b2 = is_array($DEL_SPA) && count($DEL_SPA) > 0 ? true : false;
 	$b3 = is_array($ADD_SPA) && count($ADD_SPA) > 0 ? true : false;
 	if ($b1 || $b2 || $b3) {
-		if ($fp = @fopen('data/space.txt', 'rb+')) {
-			f_lock($fp);
+		if ($fp = @fopen('data/space.txt', 'c+b')) {
+            if (!f_lock($fp)) { fclose($fp); throw new RuntimeException('无法锁定空闲空间索引'); }
 			if ($b1) {
 				if (is_numeric($GET_POS[1]) && $GET_POS[1] >= 0 && $GET_POS[1] % INDEX_WIDTH == 0 && 
 					is_numeric($GET_POS[2]) && $GET_POS[2] >= 15 &&
@@ -378,7 +353,7 @@ function comb_space() {
 	}
 }
 
-if (!$ajax_write) {
+if (!$th_json_post) {
 ?><!DOCTYPE html>
 <html lang="zh">
 <head>
@@ -392,9 +367,16 @@ if (!$ajax_write) {
 if (!isset($_POST['act'])) $_POST['act'] = '';
 if (!isset($_REQUEST['act'])) $_REQUEST['act'] = '';
 define('ADMIN_POWER', th_admin_authorized());
+if (in_array($_POST['act'], array('set','up','area_to','reply','chk','del'), true)) {
+    $token = $_POST['delete_token'] ?? null;
+    if (!ADMIN_POWER || !is_string($token) || !hash_equals(text_v2_delete_token(), $token)) {
+        http_response_code(403);
+        die('<script>main.addSubmitSafe_("i","权限不足或会话已失效，请刷新后重试");</script>验证失败');
+    }
+}
 
 //填写
-if (isset($_POST['act']) && $_POST['act'] === 'write') :
+if ($_POST['act'] === 'write') :
     $GLOBALS['th_publish_stage'] = 'integrity';
     if (!function_exists('th_runtime_health')) write_finish(false, '更新组件版本不一致，请重新安装完整升级包。', '', 503);
     $runtime = th_runtime_health();
@@ -501,7 +483,7 @@ if (isset($_POST['act']) && $_POST['act'] === 'write') :
         write_finish(false, '数据库空间索引读取失败，留言未发布。请检查 data/space.txt。', '', 503);
     }
 
-	if ($loc > INT_MAX) {
+	if ($loc > INT_MAX || strlen($loc.'|'.$strlen) > INDEX_WIDTH) {
         write_finish(false, '数据文件容量达到系统上限', '', 507);
 	}
 	
@@ -522,7 +504,7 @@ if (isset($_POST['act']) && $_POST['act'] === 'write') :
         // password-protected or expiring entry before its access restrictions exist.
         th_metadata_update(function ($all) use ($new_id, $expiration, $password_digest) {
             $all[$new_id] = array('expires_at'=>$expiration,
-                'pinned'=>false,'media'=>array(),
+                'pinned'=>false,
                 'password_hash'=>$password_digest);
             return $all;
         });
@@ -573,173 +555,98 @@ if (isset($_POST['act']) && $_POST['act'] === 'write') :
     $posted_url = './?focus='.$loc.'-'.$strlen;
     write_finish(true, '发布成功，正在打开刚刚提交的留言…', $posted_url, 200, 'entry.php?id='.$new_id);
 
-
-
-
-//审核通过（单条）
-elseif (($_GET['act'] ?? '') === 'chk') :
-    if (!isset($_GET['delete_token']) || !is_string($_GET['delete_token']) || !hash_equals(text_v2_delete_token(), $_GET['delete_token'])) {
-        http_response_code(403); die('安全令牌无效，请刷新后重试');
-    }
-	if (!ADMIN_POWER) {
-		die('<script> main.addSubmitSafe_(\'i\',\'管理权限不足！\'); </script>
-		管理权限不足！</body></html>');
-	}
-	if (empty($_GET['id']) || !preg_match('/^(\d+)\|(\d+)/', $_GET['id'], $m)) {
-		die('<script> main.addSubmitSafe_(\'i\',\'参数缺失或错误！\'); </script>
-		参数缺失或错误！</body></html>');
-	}
-	list( , $loc, $len) = $m;
-	$rel = 0;
-	if ($fp = @fopen('data/file.php', 'rb+')) {
-		f_lock($fp);
-		fseek($fp, $loc + $len - 2, SEEK_SET);
-		if (fread($fp, 2) == '||') {
-			fseek($fp, -1, SEEK_CUR);
-			$rel += fwrite($fp, ' ');
-		}
-		flock($fp, LOCK_UN);
-		fclose($fp);
-	}
-	if ($rel == 0) {
-		die('<script> main.addSubmitSafe_(\'i\',\'处理失败！可能是目录权限不足\'); </script>
-		处理失败！可能是目录权限不足</body></html>');
-	} else {
-		die('<script>
-		var chkchk = htmlbody.document.getElementById("chk_'.$_GET['id'].'");
-		if (chkchk != null) {
-			chkchk.style.display = "none"; 
-			chkchk.innerHTML = ""; 
-			chkchk.parentNode.removeChild(chkchk);
-		}
-		main.addSubmitSafe_(\'ok\',\'审核成功！\'); </script>
-		审核成功！</body></html>');
-	}
-	
-
-//审核通过
-elseif (($_POST['act'] ?? '') === 'chk') :
-    if (!isset($_POST['delete_token']) || !is_string($_POST['delete_token']) || !hash_equals(text_v2_delete_token(), $_POST['delete_token'])) {
-        http_response_code(403); die('安全令牌无效，请刷新后重试');
-    }
-	if (!ADMIN_POWER) {
-		die('<script> main.addSubmitSafe_(\'i\',\'管理权限不足！\'); </script>
-		管理权限不足！</body></html>');
-	}
-	$_POST['id'] = array_unique(array_filter((array) $_POST['id']));
-	if (count($_POST['id']) == 0) {
-		die('<script> main.addSubmitSafe_(\'i\',\'参数缺失！或没有选中项\'); </script>
-		参数缺失！或没有选中项</body></html>');
-	}
-	$rel = 0;
-	foreach($_POST['id'] as $id) {
-		if (preg_match('/^(\d+)\|(\d+)/', $id, $m)) {
-			list( , $loc, $len) = $m;
-			if ($fp = @fopen('data/file.php', 'rb+')) {
-				f_lock($fp);
-				fseek($fp, $loc + $len - 2, SEEK_SET);
-				if (fread($fp, 2) == '||') {
-					fseek($fp, -1, SEEK_CUR);
-					if (fwrite($fp, ' ')) {
-						++$rel;
-						echo '<script> 
-						var chkchk = htmlbody.document.getElementById("chk_'.$id.'");
-						if (chkchk != null) {
-							chkchk.style.display = "none"; 
-							chkchk.innerHTML = ""; 
-							chkchk.parentNode.removeChild(chkchk);
-						}
-						</script>';
-						
-					}
-				}
-				flock($fp, LOCK_UN);
-				fclose($fp);
-			}
-		}
-	}
-	if ($rel == 0) {
-		die('<script> main.addSubmitSafe_(\'i\',\'处理失败！可能是目录权限不足\'); </script>
-		处理失败！可能是目录权限不足</body></html>');
-	} else {
-		die('<script> main.addSubmitSafe_(\'ok\',\'审核成功！共处理'.$rel.'条\'); </script>
-		审核成功！共处理'.$rel.'条</body></html>');
-	}
-
-
-//删除
-elseif ($_POST['act'] == 'del') :
-	if (!file_exists('data/space.txt')) file_put_contents('data/space.txt', '', LOCK_EX);
-	if (!ADMIN_POWER) {
-		die('<script> main.addSubmitSafe_(\'i\',\'管理权限不足！\'); </script>
-		管理权限不足！</body></html>');
-	}
-	if (!isset($_POST['delete_token']) || !is_string($_POST['delete_token']) || !hash_equals(text_v2_delete_token(), $_POST['delete_token'])) {
-		die('<script>main.addSubmitSafe_(\'i\', \'安全验证失败，请刷新留言页面重试\');</script>安全验证失败</body></html>');
-	}
-    $th_delete_lock = @fopen('data/.th-write.lock','c');
-    if (!$th_delete_lock || !@flock($th_delete_lock, LOCK_EX)) die('留言数据库正在被修改，请稍后重试');
-	$fs = file_size('data/index.txt');
-	if ($fs % INDEX_WIDTH != 0) {
-		die('<script> main.addSubmitSafe_(\'i\', \'程序出错！你可能中途修改了配置文件或数据库索引文件，导致索引步长与配置不符，请恢复上次正确的配置\'); </script>
-		程序出错！你可能中途修改了配置文件或数据库索引文件，导致索引步长与配置不符，请恢复上次正确的配置</body></html>');
-	}
-    // Resolve stable IDs before the legacy index compaction removes the records.
-    $th_deleted_ids = array();
+// 单条和批量操作均使用当前索引中的留言 ID，客户端不提供写入位置。
+elseif (in_array($_POST['act'], array('chk','area_to','del','reply'), true)) :
+    $action = $_POST['act'];
+    $lock = @fopen('data/.th-write.lock', 'c');
+    if (!$lock || !flock($lock, LOCK_EX)) die('<script>main.addSubmitSafe_("i","数据库繁忙，请重试");</script>');
     try {
-        foreach (th_entries_scan() as $item) {
-            if (in_array(th_entry_key($item), (array)$_POST['id'], true)) $th_deleted_ids[]=$item['id'];
-        }
+        $ids = $action === 'reply' ? array($_POST['reply_id'] ?? '') : ($_POST['id'] ?? array());
+        $selected = th_selected_entries($ids);
     } catch (Throwable $error) {
-        die('<script>main.addSubmitSafe_("i","留言保护数据不可用，删除已取消");</script>删除已取消');
+        die('<script>main.addSubmitSafe_("i","请刷新列表并重新选择留言");</script>操作已取消');
     }
-	$_POST['id'] = array_unique(array_filter((array) $_POST['id']));
-	if (count($_POST['id']) == 0) {
-		die('<script> main.addSubmitSafe_(\'i\',\'参数缺失！或没有选中项\'); </script>
-		参数缺失！或没有选中项</body></html>');
-	}
-	
-	foreach($_POST['id'] as $id) {
-		if (strstr($id, '|')) {
-		    list($loc, $len, ) = explode('|', $id);
-			if (is_numeric($loc) && $loc >= 15 && 
-				is_numeric($len) && $len >= LIST_SIZE && INDEX_WIDTH - strlen($loc.'|'.$len) >= 0) {
-				$ADD_SPA[] = str_pad($loc.'|'.$len, INDEX_WIDTH, ' ');
-			}
-		}
-	}
-	if (isset($ADD_SPA) && is_array($ADD_SPA) && count($ADD_SPA) > 0) {
-		$reg = '/'.implode('|', str_replace('|', '\|', $ADD_SPA)).'/';
-		if ($fp = @fopen('data/index.txt', 'rb+')) {
-			f_lock($fp);
-			fseek($fp, 0, SEEK_END);
-			$eof = ftell($fp);
-			$pos = $size = 0;
-			while ($pos < $eof) {
-				fseek($fp, $pos, SEEK_SET);
-        		$content = fread($fp, INDEX_WIDTH * 200);
-				$pos = ftell($fp);
-				$content = preg_replace($reg, '', $content);
-				if ($content != '') {
-					fseek($fp, $size, SEEK_SET);
-					fwrite($fp, $content);
-				}
-				$size += strlen($content);
-				unset($content);
-			}
-			if ($size < $pos) {
-				ftruncate($fp, $size - $size % INDEX_WIDTH);
-			}
-			flock($fp, LOCK_UN);
-			fclose($fp);
-		} else {
-			die('<script> main.addSubmitSafe_(\'i\',\'写入索引库失败！目录写权限不足\'); </script>
-		写入索引库失败！目录写权限不足</body></html>');
-		}
-	}
-	
-	//处理空闲库
-	comb_space();
+
+    if ($action === 'reply') {
+        $reply_entry = reset($selected);
+        $reply_text = $_POST['content'] ?? null;
+        if ($reply_entry['pending'] || !is_string($reply_text) || text_v2_problem($reply_text, WORD_SIZE, '回复') !== '')
+            die('<script>main.addSubmitSafe_("i","留言待审核或回复内容不合法");</script>回复已取消');
+        filter_badwords($reply_text);
+        try {
+            th_metadata_update(function($all) use($reply_entry, $reply_text) {
+                $all[$reply_entry['id']]['reply'] = $reply_text;
+                return $all;
+            });
+        } catch (Throwable $error) {
+            die('<script>main.addSubmitSafe_("i","回复保存失败");</script>回复保存失败');
+        }
+        die('<script>main.addSubmitSafe_("ok","回复已保存","htmlbody.location.reload();",80);</script>回复完成');
+    }
+
+    if ($action === 'chk' || $action === 'area_to') {
+        $target = $_POST['area_to'] ?? '';
+        if ($action === 'area_to' && (!is_string($target) || !preg_match('/^[0-9]$/D', $target) || !isset($web['subarea'][$target])))
+            die('<script>main.addSubmitSafe_("i","所选分类不存在");</script>分类不存在');
+        $fp = @fopen('data/file.php', 'rb+');
+        if (!$fp || !f_lock($fp)) die('<script>main.addSubmitSafe_("i","无法锁定留言文件");</script>操作取消');
+        $changed = 0;
+        foreach ($selected as $entry) {
+            if ($action === 'chk') {
+                if (!$entry['pending']) continue;
+                $at = $entry['loc'] + $entry['len'] - 2;
+                $expected = '||';
+                $replacement = '| ';
+            } else {
+                if (strlen($entry['area']) !== 1 || $entry['area'] === $target) continue;
+                // The optional IP follows the timestamp and can have variable length.
+                $at = $entry['loc'] + 11 + strlen($entry['ip']);
+                $expected = $entry['area'];
+                $replacement = $target;
+            }
+            if (fseek($fp, $at) !== 0 || fread($fp, strlen($expected)) !== $expected ||
+                fseek($fp, $at) !== 0 || fwrite($fp, $replacement) !== strlen($replacement))
+                die('<script>main.addSubmitSafe_("i","写入中断，请刷新查看已处理的留言");</script>写入中断');
+            ++$changed;
+        }
+        fclose($fp);
+        die('<script>main.addSubmitSafe_("ok","已处理'.$changed.'条留言","htmlbody.location.reload();",150);</script>处理完成');
+    }
+
+    // Only recycle slots after the corresponding index records are removed.
+    $th_deleted_ids = array_keys($selected);
+    $ADD_SPA = array();
+    $index = @fopen('data/index.txt', 'rb+');
+    if (!$index || !f_lock($index)) die('<script>main.addSubmitSafe_("i","无法锁定索引");</script>删除取消');
+    $before = stream_get_contents($index);
+    if ($before === false || strlen($before) !== fstat($index)['size'] || strlen($before) % INDEX_WIDTH !== 0)
+        die('<script>main.addSubmitSafe_("i","索引读取失败");</script>删除取消');
+    $cursor = 0;
+    $after = '';
+    foreach ($selected as $entry) {
+        $pos = $entry['pos'];
+        $slot = $entry['loc'].'|'.$entry['len'];
+        if ($pos < $cursor || trim(substr($before, $pos, INDEX_WIDTH)) !== $slot)
+            die('<script>main.addSubmitSafe_("i","索引已变化，请刷新页面");</script>删除取消');
+        $after .= substr($before, $cursor, $pos - $cursor);
+        $cursor = $pos + INDEX_WIDTH;
+        $ADD_SPA[] = str_pad($slot, INDEX_WIDTH, ' ');
+    }
+    $after .= substr($before, $cursor);
+    if (!rewind($index) || ($after !== '' && fwrite($index, $after) !== strlen($after)) ||
+        !ftruncate($index, strlen($after)) || !fflush($index)) {
+        if (!rewind($index) || fwrite($index, $before) !== strlen($before) || !ftruncate($index, strlen($before)) || !fflush($index))
+            error_log('TxtHarbor: index rollback failed, restore data/index.txt from backup');
+        die('<script>main.addSubmitSafe_("i","索引写入失败，请检查备份");</script>删除失败');
+    }
+    fclose($index);
+    if ($after === '') {
+        file_put_contents('data/space.txt', '', LOCK_EX);
+        file_put_contents('data/file.php', '<?php die(); ?>', LOCK_EX);
+    } else {
+        try { comb_space(); }
+        catch (Throwable $error) { error_log('TxtHarbor free-space update failed: '.$error->getMessage()); }
+    }
     // Never drop access restrictions before the index deletion has succeeded.
     if ($th_deleted_ids) {
         try {
@@ -752,171 +659,9 @@ elseif ($_POST['act'] == 'del') :
         }
     }
 
-	
-	if (file_size('data/index.txt') == 0) {
-		file_put_contents('data/file.php', '<?php die(); ?>', LOCK_EX);
-		file_put_contents('data/space.txt', '', LOCK_EX);
-	}
-	
-    @flock($th_delete_lock, LOCK_UN); @fclose($th_delete_lock);
-	die('<script> main.addSubmitSafe_(\'ok\', \'删除完成\', \'htmlbody.location.reload();\', 80); </script>
-	<a href="./">删除完成</a></body></html>');
+    die('<script>main.addSubmitSafe_("ok","删除完成","htmlbody.location.reload();",80);</script>删除完成');
 
-
-      
-// 回复写入扩展元数据，而非改写旧记录/指针，保证永久分享链接稳定。
-elseif ($_POST['act'] == 'reply') :
-    if (!ADMIN_POWER) die('<script>main.addSubmitSafe_("i","管理权限不足");</script>权限不足');
-    if (!isset($_POST['delete_token']) || !is_string($_POST['delete_token']) || !hash_equals(text_v2_delete_token(), $_POST['delete_token']))
-        die('<script>main.addSubmitSafe_("i","验证失败，请刷新后重试");</script>安全验证失败');
-    $reply_key = isset($_POST['reply_id']) && is_string($_POST['reply_id']) ? $_POST['reply_id'] : '';
-    $reply_text = isset($_POST['content']) && is_string($_POST['content']) ? $_POST['content'] : '';
-    $reply_problem = text_v2_problem($reply_text, WORD_SIZE, '回复');
-    if ($reply_problem !== '') die('<script>main.addSubmitSafe_("i","回复内容不合法");</script>内容不合法');
-    filter_badwords($reply_text);
-    try {
-        $reply_entry = null;
-        foreach (th_entries_scan() as $item) { if (th_entry_key($item) === $reply_key) { $reply_entry=$item; break; } }
-        if (!$reply_entry || $reply_entry['pending']) throw new RuntimeException('留言不存在或仍在审核');
-        th_metadata_update(function($all) use($reply_entry,$reply_text) {
-            $state=isset($all[$reply_entry['id']]) && is_array($all[$reply_entry['id']]) ? $all[$reply_entry['id']] : array();
-            $state['reply']=$reply_text;
-            if(!isset($state['media']))$state['media']=array();
-            $all[$reply_entry['id']]=$state;
-            return $all;
-        });
-    }catch(Throwable $e){die('<script>main.addSubmitSafe_("i","回复保存失败");</script>回复保存失败');}
-    die('<script>main.addSubmitSafe_("ok","回复已保存","htmlbody.location.reload();",80);</script>回复完成');
-
-// 回复旧逻辑保留备查（已被上面的兼容入口处理，不再运行）。
-elseif (false) :
-	if (!file_exists('data/space.txt')) file_put_contents('data/space.txt', '', LOCK_EX);
-	if (!ADMIN_POWER) {
-		die('<script> main.addSubmitSafe_(\'i\', \'管理权限不足！\'); </script>
-		管理权限不足！</body></html>');
-	}
-	if (!$_POST['reply_id']) {
-		die('<script> main.addSubmitSafe_(\'i\', \'参数缺失！\'); </script>
-		参数缺失！</body></html>');
-	}
-	$fs = file_size('data/index.txt');
-	if ($fs > INT_MAX) {
-		die('<script> main.addSubmitSafe_(\'i\', \'索引库承载超限！已达到限量值'.INT_MAX.'字符\'); </script>
-		索引库承载超限！已达到限量值'.INT_MAX.'字符</body></html>');
-	}
-	if ($fs % INDEX_WIDTH != 0) {
-		die('<script> main.addSubmitSafe_(\'i\', \'程序出错！你可能中途修改了配置文件或数据库索引文件，导致索引步长与配置不符，请恢复上次正确的配置\'); </script>
-		程序出错！你可能中途修改了配置文件或数据库索引文件，导致索引步长与配置不符，请恢复上次正确的配置</body></html>');
-	}
-	list($loc, $len, $pos) = explode('|', $_POST['reply_id']);
-	if (!(is_numeric($loc) && is_numeric($len) && is_numeric($pos))) {
-		die('<script> main.addSubmitSafe_(\'i\', \'参数错误！（ID非整数）\'); </script>
-		参数错误！（ID非整数）</body></html>');
-	}
-	if ($loc < 15 || $len < LIST_SIZE || ($pos % INDEX_WIDTH != 0)) {
-		die('<script> main.addSubmitSafe_(\'i\', \'参数错误！（不合规）\'); </script>
-		参数错误！（不合规）</body></html>');
-	}
-	if (file_get_contents('data/file.php', false, NULL, $loc + $len - 2, 2) == '||') {
-		die('<script> main.addSubmitSafe_(\'i\', \'内容审核中，无法回复！\'); </script>
-		内容审核中，无法回复！</body></html>');
-	}
-	if ($loc > INT_MAX) {
-		die('<script> main.addSubmitSafe_(\'i\', \'参数传递错误！（主帖记录指针超越数据库极限边缘！）\'); </script>
-		参数传递错误！（主帖记录指针超越数据库极限边缘！）</body></html>');
-	}
-	if (strlen($loc) + 1 + strlen($len) > INDEX_WIDTH) {
-		die('<script> main.addSubmitSafe_(\'i\', \'参数传递错误！原记录超载！\'); </script>
-		参数传递错误！原记录超载！</body></html>');
-	}
-	
-    $reply = isset($_POST['content']) && is_string($_POST['content']) ? $_POST['content'] : '';
-    text_v2_check($reply, WORD_SIZE, '回复');
-    filter_badwords($reply);
-    $text = 'V2REPLY:'.base64_encode($reply);
-
-	$strlen = $len + strlen($text);
-
-	$fz = file_size('data/file.php');
-
-	if ($loc + $len >= $fz) {
-		$loc_re = $loc;
-	} else {
-		$loc_re = find_space($strlen);
-		$ADD_SPA[] = str_pad($loc.'|'.$len, INDEX_WIDTH, ' ');
-		$comb_space = true;
-	}
-
-	if ($loc_re > INT_MAX) {
-		die('<script> main.addSubmitSafe_(\'i\', \'回复指针['.$loc_re.']超越数据库极限['.INT_MAX.']边缘！可尝试减少输入，改到数据库其它位置储存（如有）\'); </script>
-		回复指针['.$loc_re.']超越数据库极限['.INT_MAX.']边缘！可尝试减少输入，改到数据库其它位置储存（如有）</body></html>');
-	}
-
-	if (strlen($loc_re) + 1 + strlen($strlen) > INDEX_WIDTH) {
-		$input_limit = abs($strlen - str_pad(9, INDEX_WIDTH - strlen($loc_re) - 1, 9)); //多输入了这些
-		die('<script> main.addSubmitSafe_(\'i\', \'数据库承载超限！可尝试减少输入。经计算你要再减少'.$input_limit.'字符\'); </script>
-		数据库承载超限！可尝试减少输入。经计算你要再减少'.$input_limit.'字符</body></html>');
-	}
-	
-	
-	//处理数据文件
-	$text = file_get_contents('data/file.php', false, NULL, $loc, $len).$text;
-	if (!file_seek_put_contents('data/file.php', $text, $loc_re)) {
-		die('<script> main.addSubmitSafe_(\'i\', \'写入数据库失败！目录写权限不足\'); </script></script>
-		写入数据库失败！目录写权限不足</body></html>');
-	}
-	unset($text);
-
-	$_reg = str_pad($loc.'|'.$len, INDEX_WIDTH, ' ');
-	$reg_ = str_pad($loc_re.'|'.$strlen, INDEX_WIDTH, ' ');
-	
-	//处理索引文件
-	if ($fp = @fopen('data/index.txt', 'rb+')) {
-		f_lock($fp);
-		fseek($fp, $pos, SEEK_SET);
-		if (fread($fp, INDEX_WIDTH) == $_reg) {
-			fseek($fp, -INDEX_WIDTH, SEEK_CUR);
-			fwrite($fp, $reg_);
-		} else {
-			fseek($fp, 0, SEEK_END);
-			$eof = ftell($fp);
-			$pos = 0;
-			while ($pos < $eof) {
-				fseek($fp, $pos, SEEK_SET);
-    	    	$content = fread($fp, INDEX_WIDTH * 200);
-				if (strstr($content, $_reg)) {
-					$content = str_replace($_reg, $reg_, $content);
-					fseek($fp, $pos, SEEK_SET);
-					fwrite($fp, $content);
-					break;
-				}
-				unset($content);
-				$pos = ftell($fp);
-			}
-		}
-		flock($fp, LOCK_UN);
-		fclose($fp);
-	} else {
-		die('<script> main.addSubmitSafe_(\'i\',\'处理索引库失败！目录写权限不足\'); </script>
-		处理索引库失败！目录写权限不足</body></html>');
-	}
-	
-	//优化空闲库
-	if (isset($comb_space)) {
-		comb_space();
-	}
-
-	die('<script> main.addSubmitSafe_(\'ok\', \'回复完成\', \'htmlbody.location.reload();\'); </script>
-	<a href="./">回复完成</a></body></html>');
-
-
-
-// Administrator authentication and logout are handled before HTML output.
-elseif ($_POST['act'] == 'set') :
-	if (!ADMIN_POWER) {
-		die('<script> main.addSubmitSafe_(\'i\', \'管理权限不足！\'); </script>
-		管理权限不足！</body></html>');
-	}
+elseif ($_POST['act'] === 'set') :
 	if ($_POST['password'] == '') {
 		$psw = $web['password'];
 	} else {
@@ -942,13 +687,12 @@ if (PHP_VERSION < 5) die(\' ERROR! PHP_VERSION 小于 5 \');
 
 $_GET = preg_replace(\'/[\r\n\\\'\"\>\<\&]+/i\', \'\', $_GET);
 
-
 /*  ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━┓  */
 /*  ┃ --------数据库file.php--------                       ┃  */
 /*  ┃ 时间戳|类别|内容|是否（留空格开启审核）+管理员回复   ┃  */
 /*  ┃ 0000000000|X|X|X    总计16字节                       ┃  */
 /*  ┃                                                      ┃  */
-/*  ┃ --------索引库index.php--------                      ┃  */
+/*  ┃ --------索引库index.txt--------                      ┃  */
 /*  ┃ 在file.php中的指针位置|数据长度，如：                ┃  */
 /*  ┃ 2147483647|9999      总计约15字节                    ┃  */
 /*  ┃                                                      ┃  */
@@ -957,22 +701,20 @@ $_GET = preg_replace(\'/[\r\n\\\'\"\>\<\&]+/i\', \'\', $_GET);
 /*  ┃ 2147483647|9999                                      ┃  */
 /*  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━┛  */
 
-
-$web[\'cache\'] = '.(!isset($_POST['cache']) || $_POST['cache'] != 0 ? 1 : 0).';
 //站点状态
 $web[\'site_close\'] = '.(abs($_POST['site_close']) != 1 ? 0 : 1).';
-//管理密码 注：忘记密码时以 $web[\'password\'] = \'aa7e25f80cf4f64e990b78a9fc5ebd6c\'; 恢复，然后密码用：admin 登录，再进行设置、更改
+// 使用 php tools/hash_password.php 生成自己的管理密码摘要。
 $web[\'password\'] = \''.$psw.'\';
 //站点名称
-$web[\'sitename\'] = \''.(!empty($_POST['sitename']) ? text_filter($_POST['sitename'], '') : '留言吧').'\';
+$web[\'sitename\'] = '.var_export(!empty($_POST['sitename']) ? text_filter($_POST['sitename'], '') : '留言吧', true).';
 //站点口号
-$web[\'sitefirm\'] = \''.(!empty($_POST['sitefirm']) ? text_filter($_POST['sitefirm'], '') : '').'\';
+$web[\'sitefirm\'] = '.var_export(!empty($_POST['sitefirm']) ? text_filter($_POST['sitefirm'], '') : '', true).';
 //时区调整
-$web[\'time_pos\'] = \''.$_POST['time_pos'].'\';
+$web[\'time_pos\'] = \''.(float)$_POST['time_pos'].'\';
 //每页页码
 $web[\'pagesize\'] = '.(is_numeric($_POST['pagesize']) && $_POST['pagesize'] > 0 ? abs($_POST['pagesize']) : 30).';
 //排序方式 1倒序 2正序
-$web[\'order\']    = '.(abs($_POST['order']) != 1 ? 0 : 1).';
+$web[\'order\']    = '.((int)($_POST['order'] ?? 1) === 2 ? 2 : 1).';
 ';
 	$area_new = array();
 	$key = 0;
@@ -1019,11 +761,6 @@ $web[\'ip_open\'] = '.($_POST['ip_open'] != 1 ? 0 : ($_POST['ip_show'] == 1 ? 11
 $web[\'subj_open\'] = '.abs($_POST['subj_open']).';
 ' : '').'
 
-
-//管理权限
-function confirm_power() {
-	return (!empty($_COOKIE[\'manage\']) && file_get_contents(\'data/admin_key.php\') == \'<?php die(); ?>\'.$_COOKIE[\'manage\']) ? true : false;
-}
 //获取文件大小
 function my_filesize($file) {
 	$size = 0;
@@ -1067,19 +804,10 @@ function file_size($file) {
 		<a href="./"配置失败！请稍后再试</a></body></html>');
 	}
 
-
-
-
-elseif ($_POST['act'] == 'up') :
-	if (!ADMIN_POWER) {
-		die('<script> main.addSubmitSafe_(\'i\', \'管理权限不足！\'); </script>
-		管理权限不足！</body></html>');
-	}
+elseif ($_POST['act'] === 'up') :
 	if (is_array($_FILES['uploadlogo']) && $_FILES['uploadlogo']['size']) {
-		$inis = ini_get_all();
-		$uploadmax = $inis['upload_max_filesize'];
 		if ($_FILES['uploadlogo']['size'] > 300 * 1024) {
-			die('<script> main.addSubmitSafe_(\'i\', \'图片上传不成功！上传的文件请小于30KB\'); </script>
+			die('<script> main.addSubmitSafe_(\'i\', \'图片上传不成功！上传的文件请小于300KB\'); </script>
 		图片上传不成功！上传的文件请小于300KB</body></html>');
 		}
 		if (preg_match('/\.(jpg|gif|png)$/i', $_FILES['uploadlogo']['name'], $matches)) {
@@ -1116,79 +844,16 @@ elseif ($_POST['act'] == 'up') :
 		图片不存在！路径不正确；或系统出错，请稍候再试</body></html>');
 	}
 
-
-//更改分类
-elseif ($_POST['act'] == 'area_to') :
-	if (!ADMIN_POWER) {
-		die('<script> main.addSubmitSafe_(\'i\',\'管理权限不足！\'); </script>
-		管理权限不足！</body></html>');
-	}
-	$_POST['id'] = array_unique(array_filter((array) $_POST['id']));
-	if (count($_POST['id']) == 0) {
-		die('<script> main.addSubmitSafe_(\'i\',\'参数缺失！或没有选中项\'); </script>
-		参数缺失！或没有选中项</body></html>');
-	}
-	if (!$_POST['area_to'] || !array_key_exists($_POST['area_to'], $web['subarea'])) {
-		die('<script> main.addSubmitSafe_(\'i\',\'所选目标类别不存在或出错！\'); </script>
-		所选目标类别不存在或出错！</body></html>');
-	}
-
-
-	$rel = 0;
-	foreach($_POST['id'] as $id) {
-		if (preg_match('/^(\d+)\|(\d+)/', $id, $m)) {
-			list( , $loc, $len) = $m;
-			if ($fp = @fopen('data/file.php', 'rb+')) {
-				f_lock($fp);
-				fseek($fp, $loc + 11, SEEK_SET);
-				if (fread($fp, 1) != $_POST['area_to']) {
-					fseek($fp, -1, SEEK_CUR);
-					if (fwrite($fp, $_POST['area_to'])) {
-						++$rel;
-						echo '<script> 
-						var chkchk = htmlbody.document.getElementById("area_'.$id.'");
-						if (chkchk != null) {
-							chkchk.innerHTML = "'.$web['subarea'][$_POST['area_to']].'"; 
-						}
-						</script>';
-						
-					}
-				}
-				flock($fp, LOCK_UN);
-				fclose($fp);
-			}
-		}
-	}
-	if ($rel == 0) {
-		die('<script> main.addSubmitSafe_(\'i\',\'处理失败！可能是未做更改或目录权限不足\'); </script>
-		处理失败！可能是未做更改或目录权限不足</body></html>');
-	} else {
-		die('<script> main.addSubmitSafe_(\'ok\',\'更改成功！共处理'.$rel.'条\'); </script>
-		更改成功！共处理'.$rel.'条</body></html>');
-	}
-
 // Legacy online upgrades are deliberately retired. Never fetch old 162100 upgrade packages.
 elseif (isset($_REQUEST['act']) && $_REQUEST['act'] == 'upgrade') :
     if (!ADMIN_POWER) die('管理权限不足。</body></html>');
     die('<p>旧升级通道已经停用。请打开 <a href="update.php" target="_top">GitHub 版本更新中心</a>。</p></body></html>');
 
-
-
 else :
 	die('<script> main.addSubmitSafe_(\'i\', \'错误的命令！\'); </script>
 	错误的命令！</body></html>');
 
-
-
-
 endif;
-
-
-
-
-
-
-
 
 ?>
 </body>

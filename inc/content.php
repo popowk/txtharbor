@@ -81,15 +81,6 @@ function text_v2_problem($value, $limit, $type) {
     if ($limit > 0 && $n > $limit) return $type.'最多允许 '.$limit.' 个字符';
     return '';
 }
-function text_v2_check($value, $limit, $type) {
-    $error = text_v2_problem($value, $limit, $type);
-    if ($error !== '') {
-        $safe = json_encode($error, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP |
-            JSON_HEX_APOS | JSON_HEX_QUOT);
-        die('<script>main.addSubmitSafe_("i", '.$safe.');</script>'.
-            htmlspecialchars($error, ENT_QUOTES, 'UTF-8'));
-    }
-}
 /** Token for state-changing message deletion, tied to the existing admin session. */
 function text_v2_delete_token() {
     $cookie = isset($_COOKIE['th_admin_auth']) ? (string)$_COOKIE['th_admin_auth'] : '';

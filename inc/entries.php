@@ -155,18 +155,31 @@ function th_entries_scan($meta = null) {
         $content=text_v2_message($row[2]);
         if (isset($props['content']) && is_string($props['content'])) $content['content']=$props['content'];
         if (isset($props['subject']) && is_string($props['subject'])) $content['subject']=$props['subject'];
-        $out[] = array('id'=>$id,'loc'=>$loc,'len'=>$len,'pos'=>$pos,'row'=>$row,
+        $out[] = array('id'=>$id,'loc'=>$loc,'len'=>$len,'pos'=>$pos,'ip'=>substr($row[0],10), 'area'=>$row[1],
             'created_at'=>(int)substr($row[0],0,10), 'subject'=>$content['subject'], 'content'=>$content['content'],
             'pinned'=>!empty($props['pinned']), 'expires_at'=>max(0,(int)($props['expires_at']??0)),
             'password_hash'=>isset($props['password_hash']) && is_string($props['password_hash']) ? $props['password_hash'] : '',
             'edited_at'=>(int)($props['edited_at']??0),
             'reply'=>isset($props['reply']) && is_string($props['reply']) ? $props['reply'] :
                 (count($row)===4 && trim($row[3])!=='' ? text_v2_reply($row[3]) : ''),
-            'media'=>isset($props['media']) && is_array($props['media']) ? $props['media'] : array(),
             'pending'=>count($row)===5 && trim($row[3])==='' && trim($row[4])==='');
     }
     fclose($idx); fclose($body);
     return $out;
+}
+/** The index is already chronological. Keep that order within each group. */
+function th_archive_entries($entries, $order) {
+    $pinned = $regular = array();
+    foreach ($entries as $entry) {
+        if (!th_entry_visible($entry)) continue;
+        if ($entry['pinned']) $pinned[] = $entry;
+        else $regular[] = $entry;
+    }
+    if ($order !== 2) {
+        $pinned = array_reverse($pinned);
+        $regular = array_reverse($regular);
+    }
+    return array_merge($pinned, $regular);
 }
 function th_is_admin() { return defined('ADMIN_POWER') ? ADMIN_POWER : (function_exists('th_admin_authorized') && th_admin_authorized()); }
 /** Parse custom expiry in Beijing local time. Explicit date/hour/minute fields
@@ -283,6 +296,22 @@ function th_entry_visible($entry) {
 function th_entry_public_content($entry) {
     return th_entry_visible($entry) && (!$entry['pending'] || th_is_admin()) && th_entry_unlocked($entry);
 }
+/** Resolve the entire batch against the live index before changing any bytes. */
+function th_selected_entries($ids) {
+    if (!is_array($ids) || !$ids) throw new InvalidArgumentException('未选择留言');
+    $wanted = array();
+    foreach ($ids as $id) {
+        if (!is_string($id) || !preg_match('/^[a-f0-9]{24}$/D', $id))
+            throw new InvalidArgumentException('留言编号无效');
+        $wanted[$id] = true;
+    }
+    $selected = array();
+    foreach (th_entries_scan() as $entry) {
+        if (isset($wanted[$entry['id']])) $selected[$entry['id']] = $entry;
+    }
+    if (count($wanted) !== count($selected)) throw new RuntimeException('留言列表已变化');
+    return $selected;
+}
 function th_entry_key($entry) {return $entry['loc'].'|'.$entry['len'].'|'.$entry['pos'];}
 function th_entry_share($entry) {return 'entry.php?id='.$entry['id'];}
 function th_access_csrf() {
@@ -323,11 +352,4 @@ function th_access_rate($id, $success = null) {
         if (!$ok) throw new RuntimeException('密码尝试计数无法保存');
         return true;
     } finally { flock($fp,LOCK_UN); fclose($fp); }
-}
-/** Future-only external cloud object references, never expose private URLs before auth. */
-function th_media_descriptor($provider, $object_id, $name, $mime) {
-    if (!is_string($provider)||!preg_match('/^[a-z0-9_-]{2,32}$/D',$provider) ||
-        !is_string($object_id) || strlen($object_id)>512 || !is_string($name) || !is_string($mime))
-        throw new InvalidArgumentException('媒体描述符不合法');
-    return array('provider'=>$provider,'object_id'=>$object_id,'filename'=>$name,'mime'=>$mime);
 }

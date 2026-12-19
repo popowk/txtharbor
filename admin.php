@@ -21,17 +21,6 @@ header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0')
 header('Pragma: no-cache');
 header('Expires: 0');
 
-if (false) { // Legacy cache switch disabled: authenticated HTML must never be cached.
-
-  //ini_set("soap.wsdl_cache_enabled", 0);
-  ini_set("opcache.revalidate_freq", 0);
-  header("Expires: Mon, 26 Jul 1997 05:00:00 GMT");
-  header("Last-Modified: " . gmdate("D, d M Y H:i:s") . "GMT");
-  header("Cache-Control: no-cache, must-revalidate");
-  header("Pragma: no-cache");
-
-}
-
 $text_admin_run_login = 
 $text_admin_run_logout = '';
 
@@ -41,7 +30,6 @@ if ($th_current_admin) {
 } else {
 	$text_admin_run_login = th_admin_login_html('admin');
 }
-
 
 ?><!DOCTYPE html>
 <html lang="zh">
@@ -91,18 +79,12 @@ table#set td.right {
 <form name="mainform" id="mainform" action="run.php" method="post" enctype="multipart/form-data" target="lastFrame">
   <div class="body rounded admin-settings-card">
     <div class="texts">
+      <input type="hidden" name="delete_token" value="<?php echo text_v2_delete_token(); ?>" />
       <input type="hidden" name="act" id="act" value="set" />
       <table width="100%" border="0" cellspacing="0" cellpadding="0" id="set">
         <tr>
           <td width="150" class="right">程序版本：</td>
           <td>TxtHarbor v<?php echo htmlspecialchars(th_update_version(), ENT_QUOTES, 'UTF-8'); ?> · <?php $health = th_runtime_health(); echo $health['ok'] ? '运行文件正常' : '<strong style="color:#ff9da9">文件版本不一致，请修复更新</strong>'; ?> · <a href="update.php">更新中心 / 文件修复</a></td>
-        </tr>
-        <tr>
-          <td width="150" class="right">后台缓存：</td>
-          <td>
-            <label><input type="checkbox" class="checkbox" name="cache" value="0"<?php echo $web['cache']!=1?' checked="checked"':''; ?> /> 页面设置优先实时显示</label>
-            <small style="display:block;color:var(--muted);padding:5px 2px">管理员页面始终禁用缓存；如果 CDN 还显示旧版，请在更新中心检查运行文件。</small>
-          </td>
         </tr>
         <tr>
           <td width="150" class="right">网站状态：</td>
@@ -148,6 +130,8 @@ table#set td.right {
       document.getElementById('mainform').target='lastFrame';
       document.getElementById('mainform').act.value='up';
       document.getElementById('mainform').submit();
+      document.getElementById('mainform').act.value='set';
+      this.value='';
 " style="width:100px; height:24px; position:absolute; z-index:99; overflow:hidden; background-color:#FFFFFF; filter:progid:DXImageTransform.Microsoft.Alpha(opacity=0); -moz-opacity:0; -khtml-opacity:0; opacity:0; cursor:pointer;" />
               <a href="javascript:void(0)">上载Logo</a></label>
           </td>
