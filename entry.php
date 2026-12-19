@@ -148,7 +148,6 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['ajax'] ?? '')==='1' && $erro
     echo json_encode(array('ok'=>false,'message'=>$error),JSON_UNESCAPED_UNICODE);
     exit;
 }
-$entry=th_entry_find($entry['id']);
 $locked=!th_entry_unlocked($entry);
 $is_edit=ADMIN_POWER && isset($_GET['edit']);
 $csrf=th_access_csrf();

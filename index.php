@@ -160,7 +160,7 @@ if (isset($_GET['pn'])) {
 }
 
 // Metadata-driven index ordering: pin first, then selected order; exclude expired for guests.
-try { $th_visible_entries = th_archive_entries(th_entries_scan($th_meta), $sort_order); }
+try { $th_visible_entries = th_archive_entries(th_entries_iter($th_meta), $sort_order); }
 catch (Throwable $e) { http_response_code(503); exit('留言索引读取失败，请检查文件完整性。'); }
 unset($th_meta);
 $n = count($th_visible_entries);
@@ -354,6 +354,7 @@ if ($n > 0) {
     $text .= $text_admin_run_hand;
     $thisyear = gmdate("Y", time() + floatval($web["time_pos"]) * 3600);
     $page_items = array_slice($th_visible_entries, ($p - 1) * $web['pagesize'], $web['pagesize']);
+    unset($th_visible_entries);
     foreach ($page_items as $entry) $text .= get_list($entry);
     $text .= get_page_foot($n, $web['pagesize'], $p);
 } else {

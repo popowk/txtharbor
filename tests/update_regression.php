@@ -17,3 +17,10 @@ $settings['download_mode'] = 'auto';
 assert_up(count(th_update_candidates($repo['url'], $settings)) === 2, 'Auto direct and proxy');
 $settings['download_mode'] = 'proxy';
 assert_up(th_update_candidates($repo['url'], $settings) === ['https://git.wksite.cn/popowk/txtharbor'], 'Proxy only mode');
+
+$health = th_runtime_health();
+assert_up($health['ok'], 'Every required runtime component matches VERSION');
+$build = file_get_contents(dirname(__DIR__).'/tools/build_release.py');
+foreach (th_update_components() as $name) {
+    assert_up(strpos($build, "'".$name."'") !== false, "Package contains ".$name);
+}

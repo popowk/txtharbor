@@ -122,50 +122,55 @@ function th_entry_id($loc, $len, $row) {
 }
 function th_entry_find($id, $meta = null) {
     if (!is_string($id) || !preg_match('/^[a-f0-9]{24}$/D', $id)) return null;
-    $list = th_entries_scan($meta);
-    foreach ($list as $entry) if ($entry['id'] === $id) return $entry;
+    foreach (th_entries_iter($meta) as $entry) if ($entry['id'] === $id) return $entry;
     return null;
 }
 /** Scan current index instead of trusting a submitted record offset. */
 function th_entries_scan($meta = null) {
+    return iterator_to_array(th_entries_iter($meta), false);
+}
+/** Stream records so a detail lookup can stop as soon as the ID matches. */
+function th_entries_iter($meta = null) {
     if ($meta === null) $meta = th_metadata_read();
     $base = dirname(__DIR__).'/data';
     $idx = @fopen($base.'/index.txt', 'rb');
     $body = @fopen($base.'/file.php', 'rb');
-    if (!$idx || !$body) { if ($idx) fclose($idx); if ($body) fclose($body); return array(); }
+    if (!$idx || !$body) { if ($idx) fclose($idx); if ($body) fclose($body); return; }
     $width = defined('INDEX_WIDTH') ? INDEX_WIDTH : 15;
     $size = @filesize($base.'/index.txt');
     if ($size === false || $size % $width !== 0) { fclose($idx); fclose($body); throw new RuntimeException('留言索引文件损坏'); }
-    $out = array();
-    for ($pos=0; $pos<$size; $pos+=$width) {
-        $line = trim(fread($idx, $width));
-        if (!preg_match('/^(\d+)\|(\d+)$/D', $line, $parts)) continue;
-        $loc=(int)$parts[1]; $len=(int)$parts[2];
-        if ($loc < 15 || $len < 1 || $len > 10000000 || fseek($body, $loc) !== 0) continue;
-        $raw = fread($body, $len);
-        if (strlen($raw) !== $len) continue;
-        $row = explode('|', $raw);
-        if (count($row)<3 || !preg_match('/^\d{10}/', $row[0])) continue;
-        $id=th_entry_id($loc, $len, $row);
-        $props=isset($meta[$id]) && is_array($meta[$id]) ? $meta[$id] : array();
-        if (array_key_exists('password_hash', $props) && !is_string($props['password_hash']))
-            throw new RuntimeException('密码保护记录无效，已暂停访问');
-        if (array_key_exists('expires_at', $props) && (!is_int($props['expires_at']) || $props['expires_at'] < 0))
-            throw new RuntimeException('留言有效期记录无效，已暂停访问');
-        $content=text_v2_message($row[2]);
-        if (isset($props['content']) && is_string($props['content'])) $content['content']=$props['content'];
-        if (isset($props['subject']) && is_string($props['subject'])) $content['subject']=$props['subject'];
-        $out[] = array('id'=>$id,'loc'=>$loc,'len'=>$len,'pos'=>$pos,'ip'=>substr($row[0],10), 'area'=>$row[1],
-            'created_at'=>(int)substr($row[0],0,10), 'subject'=>$content['subject'], 'content'=>$content['content'],
-            'pinned'=>!empty($props['pinned']), 'expires_at'=>max(0,(int)($props['expires_at']??0)),
-            'password_hash'=>isset($props['password_hash']) && is_string($props['password_hash']) ? $props['password_hash'] : '',
-            'edited_at'=>(int)($props['edited_at']??0),
-            'reply'=>isset($props['reply']) && is_string($props['reply']) ? $props['reply'] :
-                (count($row)===4 && trim($row[3])!=='' ? text_v2_reply($row[3]) : ''),
-            'pending'=>count($row)===5 && trim($row[3])==='' && trim($row[4])==='');
+    try {
+        for ($pos=0; $pos<$size; $pos+=$width) {
+            $line = trim(fread($idx, $width));
+            if (!preg_match('/^(\d+)\|(\d+)$/D', $line, $parts)) continue;
+            $loc=(int)$parts[1]; $len=(int)$parts[2];
+            if ($loc < 15 || $len < 1 || $len > 10000000 || fseek($body, $loc) !== 0) continue;
+            $raw = fread($body, $len);
+            if (strlen($raw) !== $len) continue;
+            $row = explode('|', $raw);
+            if (count($row)<3 || !preg_match('/^\d{10}/', $row[0])) continue;
+            $id=th_entry_id($loc, $len, $row);
+            $props=isset($meta[$id]) && is_array($meta[$id]) ? $meta[$id] : array();
+            if (array_key_exists('password_hash', $props) && !is_string($props['password_hash']))
+                throw new RuntimeException('密码保护记录无效，已暂停访问');
+            if (array_key_exists('expires_at', $props) && (!is_int($props['expires_at']) || $props['expires_at'] < 0))
+                throw new RuntimeException('留言有效期记录无效，已暂停访问');
+            $content=text_v2_message($row[2]);
+            if (isset($props['content']) && is_string($props['content'])) $content['content']=$props['content'];
+            if (isset($props['subject']) && is_string($props['subject'])) $content['subject']=$props['subject'];
+            yield array('id'=>$id,'loc'=>$loc,'len'=>$len,'pos'=>$pos,'ip'=>substr($row[0],10), 'area'=>$row[1],
+                'created_at'=>(int)substr($row[0],0,10), 'subject'=>$content['subject'], 'content'=>$content['content'],
+                'pinned'=>!empty($props['pinned']), 'expires_at'=>max(0,(int)($props['expires_at']??0)),
+                'password_hash'=>isset($props['password_hash']) && is_string($props['password_hash']) ? $props['password_hash'] : '',
+                'edited_at'=>(int)($props['edited_at']??0),
+                'reply'=>isset($props['reply']) && is_string($props['reply']) ? $props['reply'] :
+                    (count($row)===4 && trim($row[3])!=='' ? text_v2_reply($row[3]) : ''),
+                'pending'=>count($row)===5 && trim($row[3])==='' && trim($row[4])==='');
+        }
+    } finally {
+        fclose($idx);
+        fclose($body);
     }
-    fclose($idx); fclose($body);
-    return $out;
 }
 /** The index is already chronological. Keep that order within each group. */
 function th_archive_entries($entries, $order) {
@@ -306,7 +311,7 @@ function th_selected_entries($ids) {
         $wanted[$id] = true;
     }
     $selected = array();
-    foreach (th_entries_scan() as $entry) {
+    foreach (th_entries_iter() as $entry) {
         if (isset($wanted[$entry['id']])) $selected[$entry['id']] = $entry;
     }
     if (count($wanted) !== count($selected)) throw new RuntimeException('留言列表已变化');
