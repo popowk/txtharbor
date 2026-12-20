@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.5.11 */
+/* TxtHarbor-build:1.6.0 */
 
 /*
 * 程序名称：162100留言本（吧）
@@ -75,6 +75,7 @@ function management_finish($ok, $message, $status = 400, $legacyText = '') {
         header('Content-Type: application/json; charset=UTF-8');
         header('Cache-Control: private, no-store');
         echo json_encode(['ok'=>$ok, 'message'=>$message, 'act'=>$_POST['act'],
+            'cleanup'=>!empty($GLOBALS['th_cloud_cleanup']),
             'refresh'=>!$ok && !empty($GLOBALS['th_list_changed']),
             'ids'=>$ok ? array_keys($selected) : []], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
         exit;
@@ -375,6 +376,7 @@ function comb_space() {
 	}
 }
 
+if (isset($_GET['media'])) th_photo_endpoint($web);
 if (!$th_json_post) {
 ?><!DOCTYPE html>
 <html lang="zh">
@@ -389,7 +391,7 @@ if (!$th_json_post) {
 if (!isset($_POST['act'])) $_POST['act'] = '';
 if (!isset($_REQUEST['act'])) $_REQUEST['act'] = '';
 define('ADMIN_POWER', th_admin_authorized());
-if (in_array($_POST['act'], array('set','up','area_to','reply','chk','del'), true)) {
+if (in_array($_POST['act'], array('set','area_to','reply','chk','del'), true)) {
     $token = $_POST['delete_token'] ?? null;
     if (!ADMIN_POWER || !is_string($token) || !hash_equals(text_v2_delete_token(), $token)) {
         http_response_code(403);
@@ -493,6 +495,10 @@ if ($_POST['act'] === 'write') :
     } catch (Throwable $error) {
         write_finish(false, '无法发布：'.$error->getMessage(), '', 503);
     }
+    if (th_photo_ids($text)) {
+        try { th_photo_validate_refs(th_photo_read(),th_photo_ids($text),th_photo_ids($text),th_photo_owner()); }
+        catch(Throwable $e) { write_finish(false,'图片未上传、已失效或超出数量限制，请检查后重试', '',422); }
+    }
     // A global advisory lock also serializes new writes that allocate old free slots.
     $write_lock = @fopen('data/.th-write.lock', 'c');
     if (!$write_lock || !@flock($write_lock, LOCK_EX)) write_finish(false,'写入锁定失败，请重试','',503);
@@ -519,6 +525,8 @@ if ($_POST['act'] === 'write') :
         write_finish(false, '无法保存留言，服务器数据库目录可能没有写权限', '', 500);
 	}
     $new_id = th_entry_id($loc, $strlen, explode('|', $strput));
+    try { th_photo_bind($text,$new_id); }
+    catch(Throwable $e) { write_finish(false,$e->getMessage(),'',422); }
     unset($text, $strput);
     $GLOBALS['th_publish_stage'] = 'metadata-commit';
     try {
@@ -540,6 +548,7 @@ if ($_POST['act'] === 'write') :
         write_finish(false, '无法保存留言，服务器数据库目录可能没有写权限', '', 500);
 	}
 	
+    $GLOBALS['th_photo_committed']=true;
     $GLOBALS['th_publish_stage'] = 'committed';
     // The index append is the durable commit. Compaction is best effort: an
     // exception here must not turn a successful post into a misleading 500.
@@ -691,6 +700,15 @@ elseif (in_array($_POST['act'], array('chk','area_to','del','reply'), true)) :
         }
     }
 
+    try {
+        if (is_file(th_photo_path())) {
+            th_photo_detach($selected);
+            $GLOBALS['th_cloud_cleanup']=th_photo_due(th_photo_read());
+        }
+    }
+    catch(Throwable $e) { management_finish(false,'留言已删除，图片清理登记失败，请检查图片索引',503); }
+    fclose($lock);
+    th_photo_background();
     management_finish(true, '已删除 '.count($selected).' 条留言');
 
 elseif ($_POST['act'] === 'set') :
@@ -750,15 +768,15 @@ $web[\'order\']    = '.((int)($_POST['order'] ?? 1) === 2 ? 2 : 1).';
 ';
 	$area_new = array();
 	$key = 0;
-	$_POST['subarea'] = array_unique(array_filter($_POST['subarea']));
+	$_POST['subarea'] = array_unique(array_filter((array)($_POST['subarea']??[]),static fn($v)=>is_string($v) && trim($v)!==''));
 	$area_n = count($_POST['subarea']);
 	if ($area_n > 0) {
-		if ($area_n >= 9) {
+		if ($area_n > 10) {
 			die('<script> main.addSubmitSafe_(\'i\', \'目前留言分类最多限量10个。想增加分类建设请等待以后版本\'); </script>
 		目前留言分类最多限量10个。想增加分类建设请等待以后版本</body></html>');
 		}
 		foreach ($_POST['subarea'] as $s) {
-			text_check($s, 30, '留言分类');
+			if (text_v2_problem($s,30,'留言分类')!=='') management_finish(false,'分类名最多 30 字',422);
 			$area_new[$key++] = text_filter($s);
 		}
 	}
@@ -788,10 +806,10 @@ $web[\'review\'] = '.(abs($_POST['review']) != 1 ? 0 : 1).';
 //验证码 1关闭 0开启
 $web[\'imcode_close\'] = '.(abs($_POST['imcode_close']) != 1 ? 0 : 1).';
 //留言IP
-$web[\'ip_open\'] = '.($_POST['ip_open'] != 1 ? 0 : ($_POST['ip_show'] == 1 ? 11 : 10)).';
-'.(abs($_POST['subj_open']) === 10 || abs($_POST['subj_open']) === 11 ? '//留言主题需要吗？
+$web[\'ip_open\'] = '.($_POST['ip_open'] != 1 ? 0 : (($_POST['ip_show'] ?? 0) == 1 ? 11 : 10)).';
+'.(in_array((int)$_POST['subj_open'],[10,11],true) ? '//留言主题需要吗？
 $web[\'subj_open\'] = '.abs($_POST['subj_open']).';
-' : '').'
+' : '$web[\'subj_open\'] = 0;'.PHP_EOL).'
 
 //获取文件大小
 function my_filesize($file) {
@@ -835,46 +853,6 @@ function file_size($file) {
 	} else {
 		die('<script> main.addSubmitSafe_(\'i\', \'配置失败！请稍后再试\', \'htmlbody.location.reload();\'); </script>
 		<a href="./"配置失败！请稍后再试</a></body></html>');
-	}
-
-elseif ($_POST['act'] === 'up') :
-	if (is_array($_FILES['uploadlogo']) && $_FILES['uploadlogo']['size']) {
-		if ($_FILES['uploadlogo']['size'] > 300 * 1024) {
-			die('<script> main.addSubmitSafe_(\'i\', \'图片上传不成功！上传的文件请小于300KB\'); </script>
-		图片上传不成功！上传的文件请小于300KB</body></html>');
-		}
-		if (preg_match('/\.(jpg|gif|png)$/i', $_FILES['uploadlogo']['name'], $matches)) {
-			if (strtolower($matches[1]) != 'png') {
-				die('<script> main.addSubmitSafe_(\'i\', \'图片上传不成功！请选择png格式图片（系统不做转换处理，当前为'.$matches[1].'格式）\'); </script>
-		图片上传不成功！请选择png格式图片（系统不做转换处理，当前为'.$matches[1].'格式）</body></html>');
-			}
-		} else {
-			die('<script> main.addSubmitSafe_(\'i\', \'图片上传不成功！请选择png格式图片\'); </script>
-		图片上传不成功！请选择png格式图片</body></html>');
-		}
-		if (!file_exists('img')) {
-			mkdir('img');
-		}
-		if (!file_exists('img')) {
-			die('<script> main.addSubmitSafe_(\'i\', \'图片无法上传，上传目录不存在或无法创建\'); </script>
-		图片无法上传，上传目录不存在或无法创建</body></html>');
-		}
-		$img_contents = @file_get_contents($_FILES['uploadlogo']['tmp_name']);
-		if (preg_match('/<\?php|eval|POST|base64_decode|base64_encode/i', $img_contents, $m_err)) {
-			die('<script> main.addSubmitSafe_(\'i\', \'提示！禁止提交。该文件含有禁止的代码'.str_replace('?', '\?', $m_err[0]).'\'); </script>
-		提示！禁止提交。该文件含有禁止的代码'.str_replace('?', '\?', $m_err[0]).'</body></html>');
-		}
-
-		if (@move_uploaded_file($_FILES['uploadlogo']['tmp_name'], 'img/logo.'.strtolower($matches[1]))) {
-			die('<script> if (htmlbody.document.getElementById(\'logoimg\') != null) { htmlbody.document.getElementById(\'logoimg\').src=\'img/logo.'.strtolower($matches[1]).'?'.time().'\'; } main.addSubmitSafe_(\'ok\', \'图片上传成功（如没变化请刷新缓存）\'); </script>
-		图片上传成功（如没变化请刷新缓存）</body></html>');
-		} else {
-			die('<script> main.addSubmitSafe_(\'i\', \'图片上传不成功！请稍候再试\'); </script>
-		图片上传不成功！请稍候再试</body></html>');
-		}
-	} else {
-		die('<script> main.addSubmitSafe_(\'i\', \'图片不存在！路径不正确；或系统出错，请稍候再试\'); </script>
-		图片不存在！路径不正确；或系统出错，请稍候再试</body></html>');
 	}
 
 // Legacy online upgrades are deliberately retired. Never fetch old 162100 upgrade packages.

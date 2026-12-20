@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.5.11 */
+/* TxtHarbor-build:1.6.0 */
 /** Single stable-link view and authorized edit/update entry point. */
 header('Content-Type: text/html; charset=UTF-8');
 header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
@@ -116,6 +116,11 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                 try {
                     $newhash=$mode==='set'?password_hash($new_password,PASSWORD_DEFAULT):null;
                     if ($mode==='set' && (!is_string($newhash) || $newhash==='')) throw new RuntimeException('无法生成安全密码哈希');
+                    $writeLock=@fopen(__DIR__.'/data/.th-write.lock','c');
+                    if (!$writeLock || !flock($writeLock,LOCK_EX)) throw new RuntimeException('留言忙，请稍后重试');
+                    $current=th_entry_find($entry['id']);
+                    if (!$current || $current['content']!==$entry['content']) throw new RuntimeException('留言已变化，请刷新后重试');
+                    th_photo_bind($body,$entry['id'],$current['content']);
                     th_metadata_update(function($all)use($entry,$subject,$body,$expiration,$mode,$newhash){
                         $record=isset($all[$entry['id']])&&is_array($all[$entry['id']])?$all[$entry['id']]:array();
                         $record['subject']=$subject;$record['content']=$body;
@@ -124,6 +129,13 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                         elseif($mode==='remove')unset($record['password_hash']);
                         $all[$entry['id']]=$record;return $all;
                     });
+                    $GLOBALS['th_photo_committed']=true;
+                    if (array_diff(th_photo_ids($current['content']),th_photo_ids($body))) {
+                        try { th_photo_detach([$entry['id']=>true],th_photo_ids($body)); }
+                        catch(Throwable $ignore) { error_log('TxtHarbor: could not queue detached photos'); }
+                    }
+                    fclose($writeLock);
+                    th_photo_background();
                     if ($mode==='set' && is_string($newhash) && $newhash!=='') {
                         try { th_share_remember($entry['id'],$new_password,$newhash); }
                         catch(Throwable $e) { error_log('TxtHarbor share session: '.$e->getMessage()); }
@@ -165,6 +177,7 @@ $update_active=isset($_GET['saved'])&&!empty($_GET['saved']);
 <input type="hidden" name="action" value="save"><input type="hidden" name="csrf" value="<?php echo text_v2_html($csrf); ?>">
 <label>标题<input name="subject" class="modern-input" maxlength="<?php echo SUBJ_SIZE; ?>" value="<?php echo text_v2_html($entry['subject']); ?>"></label>
 <label>正文（保留 Markdown 原文，最多 <?php echo (int) WORD_SIZE; ?> 字符）<textarea name="content" rows="15" class="modern-input" required><?php echo text_v2_html($entry['content']); ?></textarea></label>
+<?php th_photo_editor(); ?>
 <label class="entry-check"><input type="checkbox" name="pinned" value="1" <?php echo $entry['pinned']?'checked':''; ?>> 置顶留言</label>
 <label>有效期<select name="expiry" id="entry-expiry-option"><option value="keep" selected>保持当前设置<?php if($entry['expires_at']>0) echo '（当前：'.(new DateTimeImmutable('@'.$entry['expires_at']))->setTimezone(new DateTimeZone('Asia/Shanghai'))->format('Y-m-d H:i').'）'; ?></option><option value="never">永久有效</option><option value="1d">自保存起 1 天</option><option value="7d">自保存起 7 天</option><option value="30d">自保存起 30 天</option><option value="custom">自定义到期时间</option></select></label>
 <?php $th_edit_time=(new DateTimeImmutable('@'.($entry['expires_at']>0?$entry['expires_at']:time()+86400)))->setTimezone(new DateTimeZone('Asia/Shanghai')); ?>

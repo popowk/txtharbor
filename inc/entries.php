@@ -1,8 +1,13 @@
 <?php
-/* TxtHarbor-build:1.5.11 */
+/* TxtHarbor-build:1.6.0 */
 /** TxtHarbor v1.5 entry extension. Old byte-indexed record data is read-only. */
 require_once __DIR__.'/content.php';
 const TH_META_PREFIX = "<?php exit; ?>\n";
+require_once __DIR__.'/photos.php';
+if (PHP_SAPI==='cli' && realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__ && ($argv[1]??'')==='clean-photos') {
+    echo th_photo_collect(50)." images cleaned\n";
+    exit;
+}
 function th_meta_path() { return dirname(__DIR__).'/data/entry_meta.php'; }
 function th_meta_guard_path() { return dirname(__DIR__).'/data/entry_meta_guard.php'; }
 /**
@@ -122,7 +127,7 @@ function th_entry_id($loc, $len, $row) {
 }
 function th_entry_find($id, $meta = null) {
     if (!is_string($id) || !preg_match('/^[a-f0-9]{24}$/D', $id)) return null;
-    foreach (th_entries_iter($meta) as $entry) if ($entry['id'] === $id) return $entry;
+    foreach (th_entries_iter($meta,[$id=>true]) as $entry) if ($entry['id'] === $id) return $entry;
     return null;
 }
 /** Scan current index instead of trusting a submitted record offset. */

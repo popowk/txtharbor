@@ -1,0 +1,370 @@
+<?php
+/* Only credentials, ownership and object references live in data/. */
+require_once __DIR__.'/cloud.php';
+function th_photo_defaults() {
+    return ['mode'=>'off','provider'=>'r2','mb'=>5,'count'=>9,'daily'=>30,'hours'=>24,'quality'=>82,
+        'limits'=>['r2'=>10000,'qiniu'=>10000,'imagekit'=>3000],'accounts'=>[],'files'=>[],'trash'=>[],'usage'=>[],'pending'=>[]];
+}
+function th_photo_path() { return dirname(__DIR__).'/data/cloud_photos.php'; }
+function th_photo_read() {
+    $file=th_photo_path();
+    if (!is_file($file)) return th_photo_defaults();
+    $data=@file_get_contents($file);
+    if (!is_string($data) || !str_starts_with($data,TH_META_PREFIX) ||
+        !is_array($state=json_decode(substr($data,strlen(TH_META_PREFIX)),true)) || !isset($state['files'],$state['accounts']))
+        throw new RuntimeException('图片索引异常，请检查 data/cloud_photos.php');
+    return $state+th_photo_defaults();
+}
+// Never hold this lock while waiting for a cloud request.
+function th_photo_update($fn) {
+    $path=th_photo_path();
+    $lock=@fopen(dirname($path).'/.th-photos.lock','c');
+    if (!$lock || !flock($lock,LOCK_EX)) throw new RuntimeException('图片索引不可写');
+    $temp=null;
+    try {
+        $s=th_photo_read();
+        $before=$s;
+        $result=$fn($s);
+        if ($s===$before) return $result;
+        $data=TH_META_PREFIX.json_encode($s,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+        $temp=dirname($path).'/photos_'.bin2hex(random_bytes(10)).'.php';
+        if (@file_put_contents($temp,$data,LOCK_EX)!==strlen($data) || !@chmod($temp,0600) || !@rename($temp,$path))
+            throw new RuntimeException('无法保存图片设置，请检查 data 目录权限');
+        return $result;
+    } finally { if ($temp && is_file($temp)) @unlink($temp); fclose($lock); }
+}
+function th_photo_requirements($p) {
+    if (!function_exists('imagewebp') || !function_exists('imagecreatefromstring') || !(imagetypes()&IMG_WEBP))
+        throw new RuntimeException('请安装支持 WebP 的 PHP GD 扩展');
+    if (!function_exists('curl_init')) throw new RuntimeException('请启用 PHP cURL');
+    if ($p!=='imagekit' && !defined('CURLOPT_AWS_SIGV4')) throw new RuntimeException('请启用支持 AWS SigV4 的 PHP cURL，或选择 ImageKit');
+}
+function th_photo_allowed($s) {
+    return isset($s['accounts'][$s['provider']]) && ($s['mode']==='all' || ($s['mode']==='admin' && th_is_admin()));
+}
+function th_photo_owner() { return hash('sha256',th_access_csrf()); }
+function th_photo_ids($text) {
+    preg_match_all('~!\[[^\]\n]{0,180}\]\(th:([a-f0-9]{32})\)~u',$text,$m);
+    return array_values(array_unique($m[1]));
+}
+function th_photo_stats($s,$p) {
+    $bytes=$count=$temp=$waiting=0;
+    foreach ($s['files'] as $img) if ($img['provider']===$p) {
+        $bytes+=$img['size']; $count++; if ($img['entry']==='') $temp++;
+    }
+    foreach ($s['trash'] as $img) if ($img['provider']===$p) { $bytes+=$img['size']; $waiting++; }
+    foreach ($s['pending'] as $img) if ($img['provider']===$p) $bytes+=$img['size'];
+    return compact('bytes','count','temp','waiting');
+}
+function th_photo_number($key,$min,$max) {
+    $value=filter_var($_POST[$key]??null,FILTER_VALIDATE_INT);
+    if ($value===false || $value<$min || $value>$max) throw new RuntimeException("请填写 $min 至 $max 之间的整数");
+    return $value;
+}
+function th_photo_settings(&$s,$test=false) {
+    $p=$_POST['provider']??'';
+    $mode=$_POST['mode']??'';
+    if (!is_string($p) || !isset(TH_CLOUDS[$p]) || !in_array($mode,['off','admin','all'],true)) throw new RuntimeException('请选择图片服务和上传权限');
+    $old=$s['accounts'][$p]??[];
+    $c=[];
+    $fields=['r2'=>['account','bucket','key','secret'],'imagekit'=>['account','secret'],'qiniu'=>['region','bucket','key','secret']];
+    foreach ($fields[$p] as $f) {
+        $value=$_POST[$p.'_'.$f]??'';
+        if (!is_string($value)) throw new RuntimeException('配置格式错误');
+        $c[$f]=trim($value);
+        if (in_array($f,['key','secret'],true) && $c[$f]==='') $c[$f]=$old[$f]??'';
+    }
+    if ($mode!=='off' || $test || $c['secret']!=='') {
+        th_cloud_validate($p,$c);
+        if ($test) { th_cloud_check($p,$c); return; }
+        if ($mode!=='off') th_photo_requirements($p);
+        if ($old && th_photo_stats($s,$p)['bytes']>0) {
+            foreach (['account','region','bucket'] as $field) if (($c[$field]??'')!==($old[$field]??''))
+                throw new RuntimeException('此空间还有图片或待清理文件，请先迁移，再更换空间');
+        }
+        $s['accounts'][$p]=$c;
+    }
+    $s['mode']=$mode; $s['provider']=$p;
+    foreach (['mb'=>[1,10],'count'=>[1,20],'daily'=>[1,9999],'hours'=>[1,168],'quality'=>[50,95]] as $k=>$range)
+        $s[$k]=th_photo_number($k,...$range);
+    $s['limits'][$p]=th_photo_number($p.'_limit',1,10000000);
+}
+function th_photo_webp($source,$max,$quality=82) {
+    $w=imagesx($source); $h=imagesy($source); $scale=min(1,$max/max($w,$h));
+    $width=max(1,(int)round($w*$scale)); $height=max(1,(int)round($h*$scale));
+    $canvas=imagecreatetruecolor($width,$height);
+    imagealphablending($canvas,false); imagesavealpha($canvas,true);
+    imagecopyresampled($canvas,$source,0,0,0,0,$width,$height,$w,$h);
+    ob_start();
+    try { $ok=imagewebp($canvas,null,$quality); $bytes=ob_get_contents(); } finally { ob_end_clean(); }
+    if (!$ok || !$bytes || strlen($bytes)>11000000) throw new RuntimeException('图片转换失败，请缩小后重试');
+    return $bytes;
+}
+function th_photo_encode($file,$s) {
+    if (($file['error']??-1)!==UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])) throw new RuntimeException('上传失败，请检查 PHP 上传大小上限');
+    $path=$file['tmp_name'];
+    if (filesize($path)>$s['mb']*1048576) throw new RuntimeException('图片超过单张限制');
+    $info=@getimagesize($path);
+    if (!$info || !in_array($info[2],[IMAGETYPE_JPEG,IMAGETYPE_PNG,IMAGETYPE_WEBP],true)) throw new RuntimeException('仅支持 JPG、PNG 和静态 WebP');
+    if ($info[0]*$info[1]>16000000 || max($info[0],$info[1])>10000) throw new RuntimeException('像素过大，请先缩小图片');
+    $memory=ini_get('memory_limit');
+    $cap=function_exists('ini_parse_quantity') ? ini_parse_quantity($memory) : -1;
+    if ($cap>0 && memory_get_usage(true)+$info[0]*$info[1]*9+25165824>$cap)
+        throw new RuntimeException('图片超出服务器处理能力，请缩小后上传');
+    $img=@imagecreatefromstring(file_get_contents($path));
+    if (!$img) throw new RuntimeException('无法读取图片');
+    if ($info[2]===IMAGETYPE_JPEG && function_exists('exif_read_data')) {
+        $direction=(int)(@exif_read_data($path)['Orientation']??1);
+        if (in_array($direction,[2,4,5,7],true)) imageflip($img,IMG_FLIP_HORIZONTAL);
+        $angle=[3=>180,4=>180,5=>90,6=>-90,7=>-90,8=>90][$direction]??0;
+        if ($angle) $img=imagerotate($img,$angle,0);
+    }
+    return ['full'=>th_photo_webp($img,2048,$s['quality']),'small'=>th_photo_webp($img,400,min(78,$s['quality']))];
+}
+function th_photo_reserve(&$s,$p,$id,$size,$charge) {
+    $now=time();
+    foreach ($s['pending'] as $key=>$r) if ($r['at']<$now-900) unset($s['pending'][$key]);
+    if (th_photo_stats($s,$p)['bytes']+$size>$s['limits'][$p]*1000000) throw new RuntimeException('已达本站设置的存储上限');
+    if ($charge) {
+        if (!th_photo_allowed($s) || $s['provider']!==$p) throw new RuntimeException('上传设置已变化，请刷新页面');
+        $day=gmdate('Ymd',$now+28800);
+        $ip=hash('sha256',$_SERVER['REMOTE_ADDR']??'unknown');
+        $s['usage']=[$day=>$s['usage'][$day]??[]];
+        $n=$s['usage'][$day][$ip]??0;
+        if ($n>=$s['daily']) throw new RuntimeException('已达今日图片上传上限');
+        $s['usage'][$day][$ip]=$n+1;
+    }
+    $s['pending'][$id]=['provider'=>$p,'size'=>$size,'at'=>$now];
+    return $s['accounts'][$p];
+}
+function th_photo_retire(&$s,$record) {
+    $record['retry']=0;
+    $s['trash'][bin2hex(random_bytes(12))]=$record;
+}
+// Upload both variants first. Migration switches references only after a successful read-back.
+function th_photo_store($p,$variants,$owner,$source=null) {
+    $nonce=bin2hex(random_bytes(16));
+    $id=$source['id']??$nonce;
+    $size=array_sum(array_map('strlen',$variants));
+    $account=th_photo_update(function(&$s)use($p,$nonce,$size,$source){
+        return th_photo_reserve($s,$p,$nonce,$size,!$source);
+    });
+    $record=['provider'=>$p,'size'=>$size,'id'=>$id,'entry'=>$source['entry']??'','owner'=>$owner,'at'=>time(),'objects'=>[]];
+    try {
+        foreach ($variants as $name=>$bytes) {
+            $object=['path'=>'txtharbor/'.$nonce.($name==='small'?'-sm':'').'.webp'];
+            $record['objects'][$name]=th_cloud_request($p,$account,'PUT',$object,$bytes);
+            if ($source) {
+                $check=th_cloud_image($p,$account,$record['objects'][$name]);
+                if ($check!==$bytes) throw new RuntimeException('迁移校验失败');
+            }
+        }
+        th_photo_update(function(&$s)use($id,$nonce,$record,$source,$account,$p){
+            if (($s['files'][$id]??null)!==$source || ($s['accounts'][$p]??null)!==$account || !isset($s['pending'][$nonce]))
+                throw new RuntimeException('图片状态已变化，请重试');
+            unset($s['pending'][$nonce]);
+            if ($source) th_photo_retire($s,$source);
+            $s['files'][$id]=$record;
+        });
+        return $id;
+    } catch (Throwable $error) {
+        th_photo_update(function(&$s)use($nonce,$record){
+            unset($s['pending'][$nonce]);
+            if ($record['objects']) th_photo_retire($s,$record);
+        });
+        throw $error;
+    }
+}
+
+// Call under the site's write lock. A draft may be claimed once by its uploading session.
+function th_photo_validate_refs($s,$ids,$added,$owner) {
+    if (!th_photo_allowed($s) || count($ids)>$s['count']) throw new RuntimeException('上传已关闭或图片数量超过限制');
+    foreach ($added as $id) {
+        $f=$s['files'][$id]??null;
+        if (!$f || $f['entry']!=='' || !hash_equals($f['owner'],$owner) || $f['at']<time()-$s['hours']*3600)
+            throw new RuntimeException('图片已过期、已使用或不属于当前会话，请重新上传');
+    }
+}
+function th_photo_bind($body,$entry,$old='') {
+    $ids=th_photo_ids($body);
+    $added=array_diff($ids,th_photo_ids($old));
+    if (!$added) return;
+    $owner=th_photo_owner();
+    th_photo_update(function(&$s)use($owner,$ids,$added,$entry){
+        th_photo_validate_refs($s,$ids,$added,$owner);
+        foreach ($added as $id) $s['files'][$id]['entry']=$entry;
+    });
+    // Revert newly claimed drafts on a failed metadata/index write.
+    $GLOBALS['th_photo_committed']=false;
+    register_shutdown_function(static function()use($added,$entry){
+        if (!empty($GLOBALS['th_photo_committed'])) return;
+        try {
+            th_photo_update(function(&$s)use($added,$entry){
+                foreach ($added as $id) if (($s['files'][$id]['entry']??'')===$entry) $s['files'][$id]['entry']='';
+            });
+        } catch (Throwable $e) { error_log('TxtHarbor: unable to restore image draft'); }
+    });
+}
+function th_photo_detach($entryIds,$keep=[]) {
+    if (!is_file(th_photo_path())) return;
+    th_photo_update(function(&$s)use($entryIds,$keep){
+        foreach ($s['files'] as $id=>$file) if (isset($entryIds[$file['entry']]) && !in_array($id,$keep,true)) {
+            th_photo_retire($s,$file); unset($s['files'][$id]);
+        }
+    });
+}
+function th_photo_migrate($s,$from) {
+    $p=$s['provider'];
+    if (!isset($s['accounts'][$p],$s['accounts'][$from]) || $from===$p) throw new RuntimeException('请先保存不同的目标空间');
+    foreach ($s['files'] as $file) {
+        if ($file['entry']==='' || $file['provider']!==$from) continue;
+        $data=[];
+        foreach ($file['objects'] as $kind=>$obj) $data[$kind]=th_cloud_image($from,$s['accounts'][$from],$obj);
+        th_photo_store($p,$data,'',$file);
+        return true;
+    }
+    return false;
+}
+function th_photo_collect($limit=2,$force=false) {
+    if (!is_file(th_photo_path())) return 0;
+    $done=0;
+    for ($i=0;$i<$limit;$i++) {
+        $job=th_photo_update(function(&$s)use($force) {
+            foreach ($s['files'] as $id=>$f) if ($f['entry']==='' && $f['at']<time()-$s['hours']*3600) {
+                th_photo_retire($s,$f); unset($s['files'][$id]);
+            }
+            foreach ($s['trash'] as $key=>$f) {
+                if (($f['lease']??0)>time() || (!$force && $f['retry']>time())) continue;
+                $s['trash'][$key]['lease']=time()+120;
+                return [$key,$f,$s['accounts'][$f['provider']]];
+            }
+            return null;
+        });
+        if (!$job) break;
+        [$key,$file,$account]=$job;
+        try {
+            foreach ($file['objects'] as $obj) th_cloud_request($file['provider'],$account,'DELETE',$obj);
+            th_photo_update(function(&$s)use($key){unset($s['trash'][$key]);});
+            $done++;
+        } catch (Throwable $e) {
+            th_photo_update(function(&$s)use($key){$s['trash'][$key]['retry']=time()+600; unset($s['trash'][$key]['lease']);});
+            if ($force) throw $e;
+        }
+    }
+    return $done;
+}
+function th_photo_due($s) {
+    foreach ($s['trash'] as $file) if (max($file['retry'],$file['lease']??0)<=time()) return true;
+    foreach ($s['files'] as $file) if ($file['entry']==='' && $file['at']<time()-$s['hours']*3600) return true;
+    return false;
+}
+function th_photo_background() {
+    if (!is_file(th_photo_path())) return;
+    if (!function_exists('fastcgi_finish_request')) {
+        // Non-FPM sites can run the same queue via CLI or a later admin visit.
+        return;
+    }
+    register_shutdown_function(static function(){
+        try {
+            if (!th_photo_due(th_photo_read())) return;
+            if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
+            fastcgi_finish_request();
+            th_photo_collect(2);
+        } catch(Throwable $e) { error_log('TxtHarbor: pending cloud cleanup'); }
+    });
+}
+function th_photo_reply($data,$status=200) {
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
+    exit;
+}
+function th_photo_endpoint($web) {
+    header('Cache-Control: private, no-store, max-age=0');
+    header('X-Content-Type-Options: nosniff');
+    header('Cross-Origin-Resource-Policy: same-origin');
+    header('Referrer-Policy: no-referrer');
+    $action=$_GET['media']??'';
+    $admin=th_is_admin();
+    try {
+        if ($web['site_close']===1 && !$admin) {http_response_code(404);exit;}
+        $s=th_photo_read();
+        if ($action==='view' && $_SERVER['REQUEST_METHOD']==='GET') {
+            $id=$_GET['photo']??'';
+            $file=is_string($id)?($s['files'][$id]??null):null;
+            $entry=$file && $file['entry']!=='' ? th_entry_find($file['entry']) : null;
+            if (!$entry || !th_entry_public_content($entry) || !in_array($id,th_photo_ids($entry['content']),true)) {
+                http_response_code(404);exit;
+            }
+            if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
+            $p=$file['provider'];
+            $data=th_cloud_image($p,$s['accounts'][$p],$file['objects'][isset($_GET['small'])?'small':'full']);
+            header('Content-Type: image/webp');
+            echo $data;exit;
+        }
+        if ($_SERVER['REQUEST_METHOD']!=='POST') {http_response_code(405);exit;}
+        $token=$_POST['csrf']??null;
+        if ($action==='upload') {
+            if (empty($_POST) && empty($_FILES)) throw new RuntimeException('请求过大，请检查 PHP post_max_size');
+            if (!th_photo_allowed($s) || !th_access_csrf_valid($token))
+                th_photo_reply(['ok'=>false,'message'=>'无上传权限或会话已过期，请刷新页面'],403);
+            $owner=th_photo_owner();session_write_close();
+            th_photo_requirements($s['provider']);
+            $day=gmdate('Ymd',time()+28800);
+            if (($s['usage'][$day][hash('sha256',$_SERVER['REMOTE_ADDR']??'unknown')]??0)>=$s['daily'])
+                throw new RuntimeException('已达今日图片上传上限');
+            $variants=th_photo_encode($_FILES['image']??[],$s);
+            $id=th_photo_store($s['provider'],$variants,$owner);
+            th_photo_reply(['ok'=>true,'id'=>$id]);
+        }
+        if (!$admin || !is_string($token) || !hash_equals(text_v2_delete_token(),$token))
+            th_photo_reply(['ok'=>false,'message'=>'请重新登录管理后台'],403);
+        if ($action==='save') {
+            th_photo_update(function(&$state){ th_photo_settings($state); });
+            th_photo_reply(['ok'=>true,'message'=>'图片设置已保存']);
+        } elseif ($action==='test') {
+            th_photo_settings($s,true);
+            th_photo_reply(['ok'=>true,'message'=>'上传、读取和删除均成功']);
+        } elseif ($action==='clean' || $action==='sweep') {
+            $n=th_photo_collect(2,$action==='clean');
+            $left=th_photo_read();
+            $more=$action==='clean' ? count($left['trash'])>0 : th_photo_due($left);
+            th_photo_reply(['ok'=>true,'message'=>'清理完成','more'=>$n>0 && $more]);
+        } elseif ($action==='move') {
+            $from=$_POST['from']??'';
+            if (!is_string($from) || ($_POST['target']??'')!==$s['provider']) throw new RuntimeException('迁移目标已改变，请刷新页面');
+            $moved=th_photo_migrate($s,$from);
+            th_photo_reply(['ok'=>true,'more'=>$moved,'message'=>'迁移完成']);
+        }
+        http_response_code(404);exit;
+    } catch (Throwable $e) {
+        if ($action==='view') {http_response_code(502);exit;}
+        $message=$e instanceof RuntimeException ? $e->getMessage() : '图片操作失败，请检查扩展和存储配置';
+        th_photo_reply(['ok'=>false,'message'=>$message],422);
+    }
+}
+function th_photo_max_bytes($s) {
+    $max=$s['mb']*1048576;
+    if (function_exists('ini_parse_quantity')) {
+        foreach (['upload_max_filesize','post_max_size'] as $option) {
+            $limit=ini_parse_quantity(ini_get($option));
+            if ($limit>0) $max=min($max,max(0,$limit-($option==='post_max_size'?4096:0)));
+        }
+    }
+    return $max;
+}
+function th_photo_editor() {
+    try {
+        $s=th_photo_read();
+        if (!th_photo_allowed($s)) return;
+        $token=th_access_csrf();
+    } catch(Throwable $e) { return; }
+    ?>
+    <div class="photo-picker" data-count="<?= (int)$s['count'] ?>" data-mb="<?= th_photo_max_bytes($s)/1048576 ?>" data-token="<?= text_v2_html($token) ?>">
+      <input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
+      <button type="button" class="tool-button photo-choose"><svg viewBox="0 0 24 24" class="th-icon" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m4 18 5-4 3 2 4-5 5 6"/></svg>添加图片</button>
+      <small>可粘贴或拖入 · 每条 <?= (int)$s['count'] ?> 张 · 单张 <?= round(th_photo_max_bytes($s)/1048576,2) ?> MB</small>
+      <div class="photo-list" aria-live="polite"></div>
+    </div>
+    <?php
+}

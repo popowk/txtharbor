@@ -46,7 +46,11 @@ function th_md_inline($raw) {
         } else {
             $isImage=$m[1][0]==='!';$label=$m[2][0];$url=$m[3][0];
             $safe=th_md_safe_url($url,$isImage);
-            if ($safe===null) $html.=text_v2_html($token);
+            if ($isImage && preg_match('/^th:([a-f0-9]{32})$/D',$url,$pic)) {
+                $src='run.php?media=view&amp;photo='.$pic[1];
+                $html.='<a class="photo-open" href="'.$src.'" target="_blank" rel="noopener"><img loading="lazy" decoding="async" alt="'.text_v2_html($label ?: '留言图片').'" src="'.$src.'&amp;small=1"></a>';
+            }
+            elseif ($safe===null) $html.=text_v2_html($token);
             elseif ($isImage) {
                 // The browser never fetches an arbitrary remote image without a click.
                 $escaped=text_v2_html($safe);
