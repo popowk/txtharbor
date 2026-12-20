@@ -200,6 +200,14 @@ async function checkManagement(browser, errors) {
 }
 
 async function run() {
+  // Replace only the HTTP boundary in the disposable, already unpacked package.
+  const bundled=path.join(root,'inc/entries.php');
+  const src=fs.readFileSync(bundled,'utf8');
+  const mock=fs.readFileSync('tests/photo_fixture.php','utf8').slice(5);
+  const a=src.indexOf('function th_cloud_http('), b=src.indexOf('function th_cloud_request(');
+  assert.ok(a>0 && b>a);
+  fs.writeFileSync(bundled,src.slice(0,a)+mock+src.slice(b));
+
   const browser = await chromium.launch({channel:'chrome'});
   const errors = [];
   try {
@@ -276,13 +284,6 @@ run().catch(err=>{ console.error(err); process.exitCode=1; });
 
 
 async function checkPhotos(browser,errors) {
-  // Replace only the HTTP boundary in the disposable, already unpacked package.
-  const bundled=path.join(root,'inc/entries.php');
-  const src=fs.readFileSync(bundled,'utf8');
-  const mock=fs.readFileSync('tests/photo_fixture.php','utf8').slice(5);
-  const a=src.indexOf('function th_cloud_http('), b=src.indexOf('function th_cloud_request(');
-  assert.ok(a>0 && b>a);
-  fs.writeFileSync(bundled,src.slice(0,a)+mock+src.slice(b));
   const page=await browser.newPage({baseURL,viewport:{width:390,height:850}});
   const guest=await browser.newPage({baseURL});
   page.setDefaultTimeout(6500);guest.setDefaultTimeout(5000);
@@ -301,7 +302,12 @@ async function checkPhotos(browser,errors) {
   await form.locator('[name=mode]').selectOption('admin');
   for (const [field,val] of Object.entries({account:'a'.repeat(32),bucket:'cloud-photos',key:'dummy-user',secret:'dummy-password'}))
     await form.locator('[name=r2_'+field+']').fill(val);
-  await form.locator('[data-cloud=r2] [data-op=test]').click();
+  page.on('response',async r=>{
+    if (r.url().includes('run.php?media=') && r.request().method()==='POST' && !r.ok())
+      console.log('Cloud test response',r.status(),(await r.text()).slice(0,180));
+  });
+  const [probe]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('media=test')),form.locator('[data-cloud=r2] [data-op=test]').click()]);
+  assert.equal(probe.status(),200,await probe.text());
   await page.waitForFunction(()=>document.querySelector('#photo-settings output').textContent.includes('均成功'));
   await Promise.all([page.waitForNavigation(),form.locator('button[type=submit]').click()]);
   assert.ok(!(await page.content()).includes('dummy-password'));
