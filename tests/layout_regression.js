@@ -8,7 +8,14 @@ const root = path.join(process.env.RUNNER_TEMP, 'site/txt');
 const baseURL = 'http://127.0.0.1:8765';
 const brand = '云笺 & 手记';
 const seed = (file, value) => fs.writeFileSync(path.join(root, file), value, {flag:'wx'});
-seed('config.php', fs.readFileSync('config.example.php','utf8').replace("'TxtHarbor'", "'云笺 &amp; 手记'"));
+const configText = fs.readFileSync('config.example.php','utf8').replace("'TxtHarbor'", "'云笺 &amp; 手记'");
+seed('config.php', configText.replace("0 => '留言',", "0 => '留言', 1 => '工作',"));
+// Keep the one-category composer fixture independent of PHP's opcode cache.
+fs.mkdirSync(path.join(root,'single'));
+for (const file of ['write.php','inc','VERSION']) {
+  fs.cpSync(path.join(root,file),path.join(root,'single',file),{recursive:true});
+}
+seed('single/config.php',configText);
 let body = '<?php die(); ?>', index = '';
 for (const [subject,content] of [
   ['十二月的阅读清单','《小王子》、海边的卡夫卡，还有一本关于航海的书。'],
@@ -26,6 +33,136 @@ const token = crypto.randomBytes(32).toString('hex');
 const digest = s => crypto.createHash('sha256').update(s).digest('hex');
 const record = {pw:digest('REPLACE_WITH_YOUR_NEW_PASSWORD_HASH'), exp:Math.floor(Date.now()/1000)+600};
 seed('data/admin_sessions.php','<?php exit; ?>\n'+JSON.stringify({[digest(token)]:record}));
+
+
+// Use a fresh copy of the fixture after the read-only layout checks.
+async function checkManagement(browser, errors) {
+  const page = await browser.newPage({baseURL,viewport:{width:390,height:820}});
+  page.setDefaultTimeout(5000);
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.context().addCookies([{url:baseURL,name:'th_admin_auth',value:token}]);
+  const cards = page.locator('.message-card');
+  const form = page.locator('#mainform');
+  const total = page.locator('.archive-total');
+  const batch = name => page.locator('#manage').getByText(name,{exact:true});
+  const single = () => cards.first().locator('.delete-entry-btn');
+  const submit = async (button,status=200) => {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/run.php') && r.request().method()==='POST'),
+      button.click()
+    ]);
+    assert.equal(response.status(),status);
+    const result = await response.json();
+    assert.equal(result.ok,status===200);
+    await page.waitForFunction(()=>!document.querySelector('#mainform[aria-busy=true]'));
+    return result;
+  };
+  const manageURL = '/index.php?admin_run=1&order=1';
+  let posts = 0, accept = false, navigations = 0, loseResponse = false;
+  page.on('dialog',dialog=>accept ? dialog.accept() : dialog.dismiss());
+  page.on('framenavigated',frame=>{if(frame===page.mainFrame()) navigations++;});
+  await page.route('**/run.php', async route=>{
+    const request = route.request();
+    if (request.resourceType()!=='fetch') return route.abort();
+    posts++;
+    if (loseResponse) {
+      loseResponse = false;
+      const committed = await route.fetch();
+      assert.equal(committed.status(),200);
+      return route.abort('failed');
+    }
+    return route.continue();
+  });
+  await page.goto('/');
+  await single().click();
+  assert.equal(posts,0);
+  assert.equal(await cards.count(),3);
+  accept = true;
+  const denied = await form.locator('[name=delete_token]').inputValue();
+  await form.locator('[name=delete_token]').evaluate(el=>el.value='invalid');
+  await submit(single(),403);
+  assert.equal(await cards.count(),3);
+  assert.ok(await single().isEnabled());
+  await form.locator('[name=delete_token]').evaluate((el,value)=>el.value=value,denied);
+  const before = posts;
+  await single().evaluate(el=>{el.click();el.click();});
+  await page.waitForFunction(()=>document.querySelector('.archive-total').textContent==='2');
+  assert.equal(posts,before+1);
+  assert.equal(await cards.count(),2);
+  assert.equal(navigations,1);
+  assert.equal(fs.statSync(path.join(root,'data/index.txt')).size,30);
+  console.log('PASS: cancel, expired request, double click and immediate deletion without iframe or reload');
+
+  await page.goto(manageURL);
+  const checkbox = () => cards.last().locator('.message-meta input');
+  await checkbox().check();
+  await cards.first().getByText('回复',{exact:true}).click();
+  await page.locator('#replydiv textarea').fill('测试回复 <b>原文</b>');
+  await batch('更改分类').click();
+  assert.deepEqual(await page.locator('#manage_area label span').allTextContents(),['留言','工作']);
+  await page.locator('#manage_area').getByText('工作',{exact:true}).click();
+  await submit(page.locator('#manage_area button'));
+  assert.equal(await cards.last().locator('.area').innerText(),'工作');
+  assert.equal(await page.locator('#replydiv textarea').inputValue(),'测试回复 <b>原文</b>');
+  await submit(page.locator('#replydiv button'));
+  assert.equal(await cards.first().locator('.ad_reply .entry-raw').textContent(),'测试回复 <b>原文</b>');
+  await checkbox().check();
+  await submit(single());
+  assert.ok(await checkbox().isChecked());
+  await submit(batch('删除'));
+  assert.equal(await total.innerText(),'0');
+  assert.equal(await page.locator('.archive-empty').count(),1);
+  assert.equal(await cards.count(),0);
+  assert.equal(fs.readFileSync(path.join(root,'data/file.php'),'utf8'),'<?php die(); ?>');
+  console.log('PASS: category change, draft, reply, independent selection and empty list');
+
+  let rows = '', records = '<?php die(); ?>';
+  for (let i=0;i<11;i++) {
+    const post = (1766200000+i)+'|0|entry '+i+(i===0?'||':'| ');
+    rows += (records.length+'|'+post.length).padEnd(15);
+    records += post;
+  }
+  fs.writeFileSync(path.join(root,'data/file.php'),records);
+  fs.writeFileSync(path.join(root,'data/index.txt'),rows);
+  await page.goto(manageURL+'&pn=10&p=2');
+  assert.equal(await cards.count(),1);
+  await submit(cards.locator('.approved button'));
+  assert.equal(await page.locator('.approved').count(),0);
+  assert.equal(await cards.getByText('回复',{exact:true}).count(),1);
+  await submit(single());
+  assert.equal(await cards.count(),10);
+  assert.equal(await total.innerText(),'10');
+  assert.equal(await form.getAttribute('data-page'),'1');
+  assert.equal(await page.locator('.archive-pager').count(),0);
+  assert.equal(new URL(page.url()).searchParams.get('pn'),'10');
+  assert.equal(new URL(page.url()).searchParams.get('admin_run'),'1');
+  await batch('全选').click();
+  fs.writeFileSync(path.join(root,'data/index.txt'),rows.slice(15,-15));
+  await submit(batch('删除'),409);
+  assert.equal(await cards.count(),9);
+  assert.equal(fs.statSync(path.join(root,'data/index.txt')).size,135);
+  const originalPosts = posts;
+  loseResponse = true;
+  await single().click();
+  await page.waitForFunction(()=>document.querySelector('.archive-total').textContent==='8');
+  assert.equal(await cards.count(),8);
+  assert.equal(posts,originalPosts+1);
+  assert.match(await page.locator('#text-toast').innerText(),/重新读取列表/);
+  const request = await page.request.post('/run.php',{form:{
+    act:'del',ajax:'1',selection_count:'2','id[]':await checkbox().inputValue(),
+    delete_token:await form.locator('[name=delete_token]').inputValue()
+  }});
+  assert.equal(request.status(),422);
+  assert.equal(fs.statSync(path.join(root,'data/index.txt')).size,120);
+  console.log('PASS: recover missing acknowledgement by reading once, reject truncated batch');
+  await batch('全选').click();
+  const deleted = await submit(batch('删除'));
+  assert.equal(deleted.ids.length,8);
+  assert.equal(await total.innerText(),'0');
+  assert.equal(await page.locator('.archive-empty').count(),1);
+  console.log('PASS: approval, last-page fallback, stale selection conflict and multi-delete');
+  await page.context().close();
+}
 
 async function run() {
   const browser = await chromium.launch({channel:'chrome'});
@@ -59,6 +196,8 @@ async function run() {
       assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
       assert.equal(await page.locator('.open-entry').count(),0);
       await visit('/write.php','新建留言');
+      assert.equal(await page.locator('[name="posttype"]:checked').inputValue(), '0');
+      await visit('/single/write.php','新建留言');
       assert.equal(await page.locator('[name="posttype"]').inputValue(), '0');
       await visit('/admin.php','管理员登录');
       assert.equal(await page.locator('[name="login_from"]').inputValue(),'admin');
@@ -93,6 +232,7 @@ async function run() {
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await page.context().close();
     }
+    await checkManagement(browser,errors);
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 }

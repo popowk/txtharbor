@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.5.9 */
+/* TxtHarbor-build:1.5.10 */
 /** TxtHarbor v1.5 entry extension. Old byte-indexed record data is read-only. */
 require_once __DIR__.'/content.php';
 const TH_META_PREFIX = "<?php exit; ?>\n";
@@ -130,7 +130,7 @@ function th_entries_scan($meta = null) {
     return iterator_to_array(th_entries_iter($meta), false);
 }
 /** Stream records so a detail lookup can stop as soon as the ID matches. */
-function th_entries_iter($meta = null) {
+function th_entries_iter($meta = null, $wanted = null) {
     if ($meta === null) $meta = th_metadata_read();
     $base = dirname(__DIR__).'/data';
     $idx = @fopen($base.'/index.txt', 'rb');
@@ -150,6 +150,8 @@ function th_entries_iter($meta = null) {
             $row = explode('|', $raw);
             if (count($row)<3 || !preg_match('/^\d{10}/', $row[0])) continue;
             $id=th_entry_id($loc, $len, $row);
+            // Skip decoding unselected bodies during a management request.
+            if ($wanted !== null && !isset($wanted[$id])) continue;
             $props=isset($meta[$id]) && is_array($meta[$id]) ? $meta[$id] : array();
             if (array_key_exists('password_hash', $props) && !is_string($props['password_hash']))
                 throw new RuntimeException('密码保护记录无效，已暂停访问');
@@ -311,10 +313,11 @@ function th_selected_entries($ids) {
         $wanted[$id] = true;
     }
     $selected = array();
-    foreach (th_entries_iter() as $entry) {
-        if (isset($wanted[$entry['id']])) $selected[$entry['id']] = $entry;
+    foreach (th_entries_iter(null, $wanted) as $entry) {
+        $selected[$entry['id']] = $entry;
+        if (count($selected) === count($wanted)) break;
     }
-    if (count($wanted) !== count($selected)) throw new RuntimeException('留言列表已变化');
+    if (count($wanted) !== count($selected)) throw new OutOfBoundsException('留言列表已变化');
     return $selected;
 }
 function th_entry_key($entry) {return $entry['loc'].'|'.$entry['len'].'|'.$entry['pos'];}
