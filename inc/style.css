@@ -26,8 +26,6 @@ form { padding-left:8px; padding-right:8px; }
 #manage { width:100%; text-align:center; position:sticky; top:0; z-index:2; }
 #manage .body { background-color:rgba(0,0,0,0.6); }
 #manage .body#manage_area { background-color:rgba(102,102,102,0.6); }
-.title { display:none; background-color:#6699CC; }
-.title label { background-color:#6699CC; }
 .texts { padding:12px; }
 .text { font-size:112.50%; overflow-y:auto !important; overflow:auto; overflow-x:hidden; word-break:break-all; word-wrap:break-word; white-space:normal; }
 .ad_reply strong { font-size:87.5%; line-height:100%; padding:5px 10px; color:#FFFFFF; background-color:#B8CFE6; display:inline-block; *display:inline; *zoom:1; vertical-align:middle; border-radius:11px; -o-border-radius:11px; -ms-border-radius:11px; -moz-border-radius:11px; -webkit-border-radius:11px; -o-border-bottom-right-radius:0px; -ms-border-bottom-right-radius:0px; -webkit-border-bottom-right-radius:0px; -moz-border-bottom-right-radius:0px; border-bottom-right-radius:0px; }

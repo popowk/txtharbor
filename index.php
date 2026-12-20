@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.5.8 */
+/* TxtHarbor-build:1.5.9 */
 
 /*
 * 程序名称：162100留言本（吧）
@@ -32,6 +32,11 @@ try { th_access_session(); } catch (Throwable $error) {
 if ($web['site_close'] === 1) {
 	header('Location: 0.php');
 	die();
+}
+
+if (!ADMIN_POWER && ($_GET['admin_run'] ?? '') === '1') {
+    th_admin_login_page($web, 'index');
+    exit;
 }
 
 // 分页：仅在存在多页时显示，记录总数已在标题栏展示。
@@ -132,9 +137,8 @@ function get_list($entry) {
     }
     return '
   <article class="body rounded message-card" id="area_'.$loc.'|'.$len.'|'.$pos.'">
-    <div class="title"><label for="m_'.$loc.'|'.$len.'|'.$pos.'" class="m"><input name="id[]" id="m_'.$loc.'|'.$len.'|'.$pos.'" type="checkbox" value="'.$entry['id'].'" /></label></div>
     <div class="texts">
-      <div class="title_bottom"><div class="message-meta">'.($entry['pinned']?'<span class="entry-pin">'.th_icon('pin').'置顶</span>':'').$area.'<span class="message-date">'.th_icon('clock').$date.'</span></div></div>
+      <div class="message-meta">'.(ADMIN_POWER ? '<input aria-label="选择这条留言" name="id[]" type="checkbox" value="'.$entry['id'].'"'.($managing?'':' hidden').'>' : '').($entry['pinned']?'<span class="entry-pin">'.th_icon('pin').'置顶</span>':'').$area.'<span class="message-date">'.th_icon('clock').$date.'</span></div>
       <div class="text th-entry-preview" data-preview-limit="'.(defined('MAXHEIGHT_SIZE') ? max(0,min(2000,(int)MAXHEIGHT_SIZE)) : 0).'">'.$content.'</div>
       <button type="button" class="th-expand-entry" aria-expanded="false" hidden>展开全文</button>
       '.$reply_html.'
@@ -146,7 +150,7 @@ function get_list($entry) {
 }
 //----------------------------------------------------------------------------------
 
-$text = $text_admin_run_css = $text_admin_run_hand = $text_admin_run_login = '';
+$text = $text_admin_run_hand = '';
 $managing = ADMIN_POWER && ($_GET['admin_run'] ?? '') === '1';
 $sort_order = in_array($_GET['order'] ?? '', array('1', '2'), true)
     ? (int)$_GET['order'] : (int)$web['order'];
@@ -188,15 +192,13 @@ if (isset($_GET['focus_id']) && is_string($_GET['focus_id'])) {
 define('SELF_SCRIPT', preg_replace('/(\?.*)*$/', '', $_SERVER['REQUEST_URI']));
 
 //导入管理模块
-if (($_GET['admin_run'] ?? '') === '1') {
-	if (ADMIN_POWER) {
+if ($managing) {
 		$pp .= '&admin_run=1';
-        $text_admin_run_css = '<style>.message-card .title { display:block !important; }</style>';
 		$text_admin_run_hand = '<div id="manage">
   <div class="body">
     <div class="nav">
       <span>
-        <label><img src="img/batch.gif" title="批量管理" alt="批量管理" /> <a href="javascript:void(0)" onclick="main.allChoose(\'id[]\',1,1);return false;">全选</a> · <a href="javascript:void(0)" onclick="main.allChoose(\'id[]\',1,0);return false;">反选</a> · <a href="javascript:void(0)" onclick="main.allChoose(\'id[]\',0,0);return false;">不选</a></label>
+        <label><a href="javascript:void(0)" onclick="main.allChoose(\'id[]\',1,1);return false;">全选</a> · <a href="javascript:void(0)" onclick="main.allChoose(\'id[]\',1,0);return false;">反选</a> · <a href="javascript:void(0)" onclick="main.allChoose(\'id[]\',0,0);return false;">不选</a></label>
       </span>
       <span>
         <label class="yellowbg"><a href="javascript:void(0);" onclick="main.addSubmitSafe(); document.getElementById(\'act\').value=\'chk\'; document.getElementById(\'mainform\').submit(); return false;">核准</a></label><label class="yellowbg"><a href="javascript:void(0);" onclick="return thDeleteSelected();">删除</a></label><label class="yellowbg"><a href="javascript:void(0);" onclick="document.getElementById(\'manage_area\').style.display=\'block\'; document.getElementById(\'act\').value=\'area_to\';">更改分类</a></label>
@@ -214,16 +216,11 @@ if (($_GET['admin_run'] ?? '') === '1') {
 		$text_admin_run_hand .= '</span><span><button type="button" class="send2" onClick="document.getElementById(\'act\').value=\'area_to\'; main.addSubmitSafe(); document.getElementById(\'mainform\').submit();">提交</button>  <a href="javascript:void(0);" onclick="document.getElementById(\'manage_area\').style.display=\'none\'; document.getElementById(\'act\').value=\'\';">取消</a></span> </div>
   </div></div>';
 
-	} else {
-		$text_admin_run_login = th_admin_login_html('index');
-
-	}
 }
 ?><!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <?php $pageTitle = $managing ? '留言管理' : '留言列表'; th_page_head($web, $pageTitle); ?>
-<?php echo $text_admin_run_css; unset($text_admin_run_css); ?>
 <script language="javascript" type="text/javascript">
 <!--
 main.allChoose = function(o, v1, v2) {
@@ -309,8 +306,6 @@ function thManageOne(action, id) {
   </div>
 
 <?php
-echo $text_admin_run_login;
-unset($text_admin_run_login);
 
 if (!file_exists('data') || !file_exists('data/index.txt') || !file_exists('data/file.php')) {
 	die('查不到数据库文件！</body></html>');

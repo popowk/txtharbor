@@ -1,4 +1,4 @@
-/* TxtHarbor-build:1.5.8 */
+/* TxtHarbor-build:1.5.9 */
 /* Light + dark visual system for TxtHarbor. Loaded after the existing layout stylesheet. */
 :root[data-theme="dark"] { color-scheme: dark; }
 :root[data-theme="light"] {
@@ -57,7 +57,6 @@
 :root[data-theme="light"] .app-page .tool-button:hover, :root[data-theme="light"] .app-page .copy-btn:hover { background: #e9f7fb; border-color: #8acada; color: #096f92; }
 :root[data-theme="light"] .app-page .tool-button.paste { background: #e9f7fb; color: #0b708e; border-color: #b9dce8; }
 :root[data-theme="light"] .app-page #order select { color: #334e67; background: #fff; border-color: #d8e3ee; }
-:root[data-theme="light"] .app-page .message-card .title { background: #f7fafd; }
 :root[data-theme="light"] .app-page .message-card .text, :root[data-theme="light"] .entry-raw { color: #294158; }
 :root[data-theme="light"] .app-page .ad_reply strong { color: #376d88; }
 :root[data-theme="light"] .app-page .approved { background: #fff8e5; border-color: #ecdb9e; color: #876522; }
@@ -171,27 +170,21 @@
   .app-page #page.archive-pager { gap: 12px; }
 }
 
-/* v1.5.2 administrator credential dialog: clear hierarchy and native form submission. */
-#submit_safe.admin-login-overlay #submit_safe_in {background:rgba(3,10,24,.76);backdrop-filter:blur(8px)}
-#submit_safe.admin-login-overlay #submit_safe_in2{padding:18px;box-sizing:border-box}
-#submit_safe.admin-login-overlay #submit_safe_in22.admin-login-card{box-sizing:border-box;max-width:440px;width:min(440px,calc(100vw - 40px));padding:30px 32px 32px;text-align:left;border-radius:18px;border:1px solid var(--line-strong);box-shadow:0 24px 70px rgba(0,0,0,.27);background:var(--panel);color:var(--ink)}
-.admin-login-card h2{font-size:22px;line-height:1.35;margin:0 0 6px;font-weight:730;color:var(--ink)}
+/* Administrator login */
 .admin-login-help{font-size:13px;line-height:1.6;color:var(--muted);margin:0 0 23px}
-.admin-login-label{display:block;text-align:left;color:var(--ink);font-size:13px;font-weight:650;margin-bottom:9px}
-#submit_safe_in22 input.admin-login-password{box-sizing:border-box;display:block;width:100%;height:47px;border:1px solid var(--line-strong);border-radius:11px;padding:0 14px;background:var(--panel-2);color:var(--ink);font:16px system-ui,sans-serif;letter-spacing:.15em;outline:none}
-#submit_safe_in22 input.admin-login-password:focus{border-color:var(--cyan);box-shadow:0 0 0 3px rgba(64,198,219,.12)}
+.admin-login-label{display:block;padding:0;background:transparent;text-align:left;color:var(--ink);font-size:13px;font-weight:650;margin-bottom:9px}
+.admin-login-card input.admin-login-password{box-sizing:border-box;display:block;width:100%;height:47px;border:1px solid var(--line-strong);border-radius:11px;padding:0 14px;background:var(--panel-2);color:var(--ink);font:16px system-ui,sans-serif;letter-spacing:.15em;outline:none}
+.admin-login-card input.admin-login-password:focus{border-color:var(--cyan);box-shadow:0 0 0 3px rgba(64,198,219,.12)}
 .admin-login-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:15px 0 23px;font-size:13px}
-.admin-remember{display:inline-flex;align-items:center;gap:8px;cursor:pointer;color:var(--muted);white-space:nowrap}
-#submit_safe_in22 .admin-remember input{width:16px;height:16px;accent-color:var(--cyan);margin:0}
+.admin-remember{display:inline-flex;background:none;padding:0;align-items:center;gap:8px;cursor:pointer;color:var(--muted);white-space:nowrap}
+.admin-login-card .admin-remember input{width:16px;height:16px;accent-color:var(--cyan);margin:0}
 .admin-cancel{font-size:13px;color:var(--muted)!important;text-decoration:none}
 .admin-cancel:hover{color:var(--cyan-bright)!important}
-#submit_safe_in22 button.admin-login-submit{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:46px;border:0;border-radius:11px;background:linear-gradient(125deg,#16a7c1,#1175a2);color:#fff;font-size:14px;font-weight:700;cursor:pointer}
-#submit_safe_in22 button.admin-login-submit:hover{filter:brightness(1.09)}
+.admin-login-card button.admin-login-submit{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:46px;border:0;border-radius:11px;background:#087d73;color:#fff;font-size:14px;font-weight:700;cursor:pointer}
+.admin-login-card button.admin-login-submit:hover{filter:brightness(1.09)}
 .admin-login-error{padding:10px 12px;border-radius:9px;border:1px solid #c96a81;color:#f6adb7;background:rgba(180,50,79,.12);font-size:13px;margin:0 0 15px}
-:root[data-theme="light"] #submit_safe.admin-login-overlay #submit_safe_in22.admin-login-card{background:#fff;color:#16304a;border-color:#dbe5f0}
 :root[data-theme="light"] .admin-login-error{background:#fff2f3;color:#a52944;border-color:#eac2c9}
-:root[data-theme="light"] #submit_safe_in22 input.admin-login-password{background:#f8fafc;color:#1d3650;border-color:#d5e1ed}
-@media(max-width:500px){#submit_safe.admin-login-overlay #submit_safe_in22.admin-login-card{padding:24px 20px}}
+:root[data-theme="light"] .admin-login-card input.admin-login-password{background:#f8fafc;color:#1d3650;border-color:#d5e1ed}
 
 /* Site-wide layout and navigation */
 :root {
@@ -259,8 +252,6 @@
 .empty-mark {margin:auto; width:54px; height:54px; border-radius:17px; color:var(--accent); background:var(--tint); box-shadow:none}
 .archive-empty h2 {font-size:19px; margin:16px 0 24px}
 .archive-empty #subarea:empty {display:none}
-.app-page .admin-login-card.body {max-width:440px; padding:28px}
-.admin-page .page-main:has(.admin-login-card) .intro {max-width:440px}
 .access-note a {color:var(--accent)}
 @media(max-width:760px) {
   :root {--gutter:16px}
@@ -288,7 +279,6 @@
   .admin-nav summary .th-icon:last-child {display:none}
   .admin-nav summary {padding:0 7px}
   .site-nav .nav-new {padding:0 9px}
-  .app-page .admin-login-card.body {padding:22px}
 }
 @media(max-width:380px) {
   :root {--gutter:12px}
@@ -296,4 +286,24 @@
   .brand-name {font-size:15px}
   .site-nav .nav-new .th-icon {display:none}
   .app-page .message-card .entry-buttons {column-gap:10px}
+}
+.app-page .admin-login-card {display:grid; grid-template-columns:1fr 1.25fr; gap:36px; padding:36px}
+.login-intro {padding:24px; border-radius:12px; background:var(--tint); color:var(--accent); display:flex; flex-direction:column; justify-content:center; align-items:center; gap:14px}
+.login-intro .th-icon {width:32px; height:32px}
+.login-intro p {color:inherit; font-size:14px; margin:0}
+.message-meta input {accent-color:var(--accent); width:17px; height:17px; cursor:pointer; margin:0}
+.message-card:has(.message-meta input:checked) {border-color:var(--accent)}
+.app-page .tool-button .th-icon {width:15px; height:15px}
+.app-page .text-editor textarea::placeholder, .app-page .modern-input::placeholder {color:var(--muted)}
+@media(max-width:760px) {
+  .app-page .admin-login-card {display:block; padding:22px}
+  .login-intro {padding:0; align-items:flex-start; background:none; margin-bottom:22px; color:var(--muted)}
+  .login-intro .th-icon {display:none}
+  .app-page .text-editor textarea {padding:15px; min-height:225px; height:32vh}
+}
+@media(max-width:450px) {
+  .app-page .message-card .entry-buttons:has(.delete-entry-btn) {display:grid; grid-template-columns:repeat(3,1fr); gap:3px 6px}
+  .app-page .message-card .entry-buttons:has(.delete-entry-btn) > :is(.entry-action,.copy-btn,.delete-entry-btn) {justify-content:center; margin:0; background:var(--panel-2); border-radius:7px}
+  .app-page .message-card .entry-buttons:has(.delete-entry-btn) .open-entry {grid-column:3; grid-row:1}
+  .app-page .message-card .entry-buttons:has(.delete-entry-btn) .delete-entry-btn {grid-column:3}
 }

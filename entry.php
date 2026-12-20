@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.5.8 */
+/* TxtHarbor-build:1.5.9 */
 /** Single stable-link view and authorized edit/update entry point. */
 header('Content-Type: text/html; charset=UTF-8');
 header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');

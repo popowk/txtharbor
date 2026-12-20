@@ -51,12 +51,7 @@ async function run() {
         if (result[0] || result[1]>0) errors.push([width,title,...result]);
         console.log(width, title, result);
       };
-      async function preview(name) {
-        const jpg = await page.screenshot({type:'jpeg',quality:77});
-        for (const part of jpg.toString('base64').match(/.{1,5000}/g)) console.log('TH_PREVIEW:'+name+':'+part);
-      }
       await visit('/','留言列表');
-      if (width!==320) await preview('list'+width);
       assert.equal(await page.locator('.open-entry').count(),3);
       const link = await page.locator('.open-entry').first().getAttribute('href');
       await page.click('#theme-toggle');
@@ -64,19 +59,38 @@ async function run() {
       assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
       assert.equal(await page.locator('.open-entry').count(),0);
       await visit('/write.php','新建留言');
-      if (width===390) await preview('write');
+      assert.equal(await page.locator('[name="posttype"]').inputValue(), '0');
       await visit('/admin.php','管理员登录');
+      assert.equal(await page.locator('[name="login_from"]').inputValue(),'admin');
+      await visit('/index.php?admin_run=1','管理员登录');
+      assert.equal(await page.locator('[name="login_from"]').inputValue(),'index');
       await visit('/update.php','请先登录',403);
       await visit('/0.php','站点维护');
       await page.context().addCookies([{url:baseURL,name:'th_admin_auth',value:token}]);
       await visit('/index.php?admin_run=1','留言管理');
-      if (width===390) await preview('manage');
+      await page.getByText('全选',{exact:true}).click();
+      assert.equal(await page.locator('.message-meta input:checked').count(),3);
+      await page.getByText('不选',{exact:true}).click();
+      assert.equal(await page.locator('.message-meta input:checked').count(),0);
+      if (width <= 450) {
+        const rows = await page.locator('.entry-buttons').first().evaluate(el => {
+          const rects = [...el.children].map(a=>a.getBoundingClientRect());
+          return rects.map(r=>rects.filter(o=>o.top===r.top).length);
+        });
+        assert.deepEqual(rows,[3,3,3,3,3,3]);
+      }
       await page.click('.admin-nav summary');
+      await page.click('#theme-menu-toggle');
+      assert.equal(await page.locator('.admin-links').isVisible(),false);
+      await page.click('.admin-nav summary');
+      assert.equal(await page.locator('#theme-menu').isVisible(),false);
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('.admin-links').isVisible(),false);
       await visit('/admin.php','站点设置');
       await visit('/update.php','版本更新');
       await visit(link+'&edit=1','编辑留言');
+      await page.locator('.brand-name').evaluate(el => {el.textContent = '很长的自定义站点名称'.repeat(5)});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await page.context().close();
     }
     assert.deepEqual(errors,[]);

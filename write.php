@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.5.8 */
+/* TxtHarbor-build:1.5.9 */
 /*
  * 162100 留言本衍生界面，原项目版权信息保留。
  * 作者：162100.com；仅供学习交流，禁用于商业目的。
@@ -35,7 +35,9 @@ main.maxContentWordCount = <?php echo WORD_SIZE; ?>;
     <input type="hidden" name="act" value="write" />
     <div class="body rounded editor-card">
       <div class="texts editor-content">
-        <?php if (count($web['subarea']) > 0) { ?>
+        <?php if (count($web['subarea']) === 1) { ?>
+        <input type="hidden" name="posttype" value="<?= (int)key($web['subarea']) ?>">
+        <?php } elseif (count($web['subarea']) > 1) { ?>
         <div class="field-block"><div class="field-title"><label>内容分类</label></div>
           <div id="subarea" class="tag-selector">
             <?php foreach ($web['subarea'] as $key => $value) { ?>
@@ -46,12 +48,12 @@ main.maxContentWordCount = <?php echo WORD_SIZE; ?>;
         <?php } ?>
         <?php if ($web['subj_open'] === 10 || $web['subj_open'] === 11) { ?>
         <div class="field-block"><div class="field-title"><label for="subject">留言标题 <?php if ($web['subj_open'] === 11) { ?><span class="redword">*</span><?php } else { ?><small>选填</small><?php } ?></label><span id="max_words_subject" class="counter"></span></div>
-          <input type="text" id="subject" name="subject" class="modern-input" placeholder="输入标题（可选）" oninput="main.runGetWordCount('subject', main.maxSubjectWordCount);" autocomplete="off" />
+          <input type="text" id="subject" name="subject" class="modern-input" placeholder="输入留言标题" oninput="main.runGetWordCount('subject', main.maxSubjectWordCount);" autocomplete="off" />
         </div>
         <?php } ?>
         <div class="field-block"><div class="field-title"><label for="content">正文内容 <span class="redword">*</span></label><span id="max_words_content" class="counter"></span></div>
-          <div class="text-editor"><textarea id="content" name="content" rows="12" spellcheck="false" placeholder="从这里开始输入或粘贴…&#10;&#10;支持 /  \\  https://  JSON  多行代码和连续空格" oninput="main.runGetWordCount('content', main.maxContentWordCount);"></textarea>
-            <div class="editor-toolbar"><div class="toolbar-actions"><button type="button" class="tool-button" onclick="main.clearInput('content');">✕ <span>一键清空</span></button><button type="button" class="tool-button paste" onclick="main.pasteInput('content');">▣ <span>一键粘贴</span></button></div></div>
+          <div class="text-editor"><textarea id="content" name="content" rows="9" spellcheck="false" placeholder="输入或粘贴正文，支持 Markdown" oninput="main.runGetWordCount('content', main.maxContentWordCount);"></textarea>
+            <div class="editor-toolbar"><div class="toolbar-actions"><button type="button" class="tool-button" onclick="main.clearInput('content');"><?= th_icon('clear') ?> <span>清空</span></button><button type="button" class="tool-button paste" onclick="main.pasteInput('content');"><?= th_icon('copy') ?> <span>粘贴</span></button></div></div>
           </div>
         </div>
         <?php if ($web['imcode_close'] !== 1 && !$isAdmin) { ?>

@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.5.8 */
+/* TxtHarbor-build:1.5.9 */
 
 /*
 * 程序名称：162100留言本（吧）
@@ -21,22 +21,22 @@ header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0')
 header('Pragma: no-cache');
 header('Expires: 0');
 
-$th_current_admin = th_admin_authorized();
-$text_admin_run_login = $th_current_admin ? '' : th_admin_login_html('admin');
+if (!th_admin_authorized()) {
+    th_admin_login_page($web, 'admin');
+    exit;
+}
 ?><!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<?php $pageTitle = $th_current_admin ? '站点设置' : '管理员登录'; th_page_head($web, $pageTitle); ?>
+<?php $pageTitle = '站点设置'; th_page_head($web, $pageTitle); ?>
 <meta name="robots" content="noindex,nofollow">
 </head>
 <body class="app-page admin-page">
 
-<?php th_page_header($web, 'settings', $th_current_admin); ?>
+<?php th_page_header($web, 'settings', true); ?>
 <main class="page-main">
   <section class="intro body"><h1><?= $pageTitle ?></h1></section>
 
-<?php echo $text_admin_run_login; unset($text_admin_run_login); ?>
-<?php if ($th_current_admin): ?>
 <form name="mainform" id="mainform" action="run.php" method="post" enctype="multipart/form-data" target="lastFrame">
   <div class="body rounded admin-settings-card">
     <div class="texts">
@@ -346,10 +346,9 @@ main.removeKw = function(obj) {
     </div>
   </div>
 </form>
-<?php endif; ?>
 </main>
 <div id="foot">
-  <div class="body">Copyright &copy; <?php echo gmdate("Y", time() + floatval($web["time_pos"]) * 3600); ?> <b><?= text_v2_html(th_site_label($web)) ?></b> All Rights Reserved</div>
+  <div class="body">© <?php echo gmdate("Y", time() + floatval($web["time_pos"]) * 3600); ?> <?= text_v2_html(th_site_label($web)) ?></div>
   <noscript>
   <div class="warning">您的浏览器不支持javascript，部分功能无法使用！</div>
   </noscript>

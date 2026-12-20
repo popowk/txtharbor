@@ -80,8 +80,6 @@ body.app-page {
 .captcha-row iframe { width: 98px; height: 20px; }
 /* Archive */
 .app-page .message-card { margin-bottom: 15px; overflow: visible; }
-.app-page .message-card .title { background: #102137; padding-left: 15px; border-radius: 15px 15px 0 0; }
-.app-page .message-card .title label { background: transparent; padding: 8px; }
 .app-page .message-card .text { font-size: 14px; line-height: 1.9; overflow: visible !important; max-height: none !important; word-break: normal; overflow-wrap: anywhere; color: #cbd9e9; }
 .entry-subject { margin: 0 0 12px; text-align: left; font-size: 16px; font-weight: 750; line-height: 1.6; color: #edf6ff; }
 .entry-raw { white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; tab-size: 4; color: #cbd9e9; font-size: 14px; line-height: 1.9; font-variant-ligatures: none; }
@@ -120,8 +118,6 @@ body.app-page {
 #foot .body { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 #foot b { color: #91a8b8; }
 @media (max-width: 750px) {
-  .editor-header { padding: 18px 17px; }
-  .editor-header small { display: none; }
   .app-page .editor-card .texts.editor-content { padding: 24px 16px; }
   .editor-footer { flex-direction: column; align-items: stretch; gap: 18px; }
   .app-page .primary-button { width: 100%; }
