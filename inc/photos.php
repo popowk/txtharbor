@@ -111,26 +111,26 @@ function th_photo_stats($s,$p) {
     foreach ($s['pending'] as $img) if ($img['provider']===$p) $bytes+=$img['size'];
     return compact('bytes','count','temp','waiting');
 }
-function th_photo_number($key,$min,$max) {
-    $value=filter_var($_POST[$key]??null,FILTER_VALIDATE_INT);
+function th_photo_number($input,$key,$min,$max) {
+    $value=filter_var($input[$key]??null,FILTER_VALIDATE_INT);
     if ($value===false || $value<$min || $value>$max) throw new RuntimeException("请填写 $min 至 $max 之间的整数");
     return $value;
 }
-function th_photo_settings(&$s,$test=false) {
-    $p=$_POST['provider']??'';
-    $mode=$_POST['mode']??'';
+function th_photo_settings(&$s,$input,$test=false) {
+    $p=$input['provider']??'';
+    $mode=$input['mode']??'';
     if (!is_string($p) || !isset(TH_CLOUDS[$p]) || !in_array($mode,['off','admin','all'],true)) throw new RuntimeException('请选择图片服务和上传权限');
     $old=$s['accounts'][$p]??[];
     $c=[];
     $fields=['r2'=>['account','bucket','key','secret'],'imagekit'=>['account','secret'],'qiniu'=>['region','bucket','key','secret']];
     foreach ($fields[$p] as $f) {
-        $value=$_POST[$p.'_'.$f]??'';
+        $value=$input[$p.'_'.$f]??'';
         if (!is_string($value)) throw new RuntimeException('配置格式错误');
         $c[$f]=trim($value);
         if (in_array($f,['key','secret'],true) && $c[$f]==='') $c[$f]=$old[$f]??'';
     }
     if ($p==='qiniu') {
-        $c['traffic']=th_photo_number('qiniu_traffic',0,9000);
+        $c['traffic']=th_photo_number($input,'qiniu_traffic',0,9000);
         if (!$c['traffic'] && ($mode!=='off' || $test)) throw new ThPhotoQuota('七牛直连下载可能计费，请先确认可用流量，或改用 R2');
     }
     if ($mode!=='off' || $test || $c['secret']!=='') {
@@ -145,8 +145,8 @@ function th_photo_settings(&$s,$test=false) {
     }
     $s['mode']=$mode; $s['provider']=$p;
     foreach (['mb'=>[1,10],'count'=>[1,20],'daily'=>[1,9999],'hours'=>[1,168],'quality'=>[50,95]] as $k=>$range)
-        $s[$k]=th_photo_number($k,...$range);
-    $s['limits'][$p]=th_photo_number($p.'_limit',1,TH_PHOTO_CAPS[$p]);
+        $s[$k]=th_photo_number($input,$k,...$range);
+    $s['limits'][$p]=th_photo_number($input,$p.'_limit',1,TH_PHOTO_CAPS[$p]);
 }
 function th_photo_webp($source,$max,$quality=82) {
     $w=imagesx($source); $h=imagesy($source); $scale=min(1,$max/max($w,$h));
@@ -357,6 +357,36 @@ function th_photo_reply($data,$status=200) {
     echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
 }
+// Bind settings requests to the already authenticated session, independently of legacy admin_key.php.
+function th_photo_proof() {
+    return hash_hmac('sha256','txtharbor-photo-settings-v1',$_COOKIE[th_admin_cookie_name()]);
+}
+function th_photo_admin_input($action) {
+    $type=strtolower(trim(explode(';',$_SERVER['CONTENT_TYPE']??'')[0]));
+    if ($type!=='application/json') {
+        // Retain form support for already open tabs without accepting a missing or invalid token.
+        $token=$_POST['csrf']??null;
+        if (!is_string($token) || !hash_equals(text_v2_delete_token(),$token))
+            th_photo_reply(['ok'=>false,'code'=>'csrf','message'=>'旧版表单未通过校验，请刷新后台并确认已加载新版脚本。'],403);
+        return $_POST;
+    }
+    if (($_SERVER['HTTP_X_TXTHARBOR']??'')!=='settings' ||
+        (isset($_SERVER['HTTP_SEC_FETCH_SITE']) && $_SERVER['HTTP_SEC_FETCH_SITE']!=='same-origin'))
+        th_photo_reply(['ok'=>false,'code'=>'source','message'=>'未收到本站设置请求标识，请检查代理是否保留 X-TxtHarbor 请求头。'],403);
+    $raw=file_get_contents('php://input',false,null,0,16385);
+    if ($raw===false || $raw==='')
+        th_photo_reply(['ok'=>false,'code'=>'empty_body','message'=>'服务器未收到设置内容，请检查反向代理是否转发请求正文。'],400);
+    if (strlen($raw)>16384)
+        th_photo_reply(['ok'=>false,'code'=>'body_size','message'=>'设置内容过长，请检查密钥栏是否包含多余内容。'],413);
+    $packet=json_decode($raw,true,6);
+    if (!is_array($packet) || ($packet['action']??null)!==$action || !is_array($packet['fields']??null))
+        th_photo_reply(['ok'=>false,'code'=>'body_format','message'=>'设置内容格式异常，请刷新后台并检查代理是否修改了请求正文。'],400);
+    if (!is_string($packet['proof']??null) || !hash_equals(th_photo_proof(),$packet['proof']))
+        th_photo_reply(['ok'=>false,'code'=>'csrf','message'=>'当前登录与打开设置时不一致，请在同一窗口重试。'],403);
+    foreach ($packet['fields'] as $value) if (!is_string($value))
+        th_photo_reply(['ok'=>false,'code'=>'field_type','message'=>'设置字段格式错误，请刷新后台。'],400);
+    return $packet['fields'];
+}
 function th_photo_endpoint($web) {
     header('Cache-Control: private, no-store, max-age=0');
     header('X-Content-Type-Options: nosniff');
@@ -381,8 +411,8 @@ function th_photo_endpoint($web) {
             echo $data;exit;
         }
         if ($_SERVER['REQUEST_METHOD']!=='POST') {http_response_code(405);exit;}
-        $token=$_POST['csrf']??null;
         if ($action==='upload') {
+            $token=$_POST['csrf']??null;
             if (empty($_POST) && empty($_FILES)) throw new RuntimeException('请求过大，请检查 PHP post_max_size');
             if (!th_photo_allowed($s) || !th_access_csrf_valid($token))
                 th_photo_reply(['ok'=>false,'message'=>'无上传权限或会话已过期，请刷新页面'],403);
@@ -396,20 +426,19 @@ function th_photo_endpoint($web) {
             th_photo_reply(['ok'=>true,'id'=>$id]);
         }
         if (!$admin) th_photo_reply(['ok'=>false,'code'=>'session','message'=>'管理员会话已失效，请重新登录'],401);
-        if (!is_string($token) || !hash_equals(text_v2_delete_token(),$token))
-            th_photo_reply(['ok'=>false,'code'=>'csrf','message'=>'表单校验失败，请重试。若持续失败，请检查服务器是否过滤 POST 字段。'],403);
+        $input=th_photo_admin_input($action);
         if ($action==='save' || $action==='verify' || $action==='test') {
-            $p=$_POST['provider']??'';
+            $p=$input['provider']??'';
             $before=is_string($p)?($s['accounts'][$p]??null):null;
             if ($action!=='save') {
-                th_photo_settings($s,true);
+                th_photo_settings($s,$input,true);
                 th_cloud_check($p,$s['accounts'][$p],$s['limits'][$p]);
                 if ($action==='test') th_photo_reply(['ok'=>true,'message'=>'上传、读取和删除均成功']);
             }
-            th_photo_update(function(&$state)use($p,$before,$action){
+            th_photo_update(function(&$state)use($p,$before,$action,$input){
                 if ($action==='verify' && ($state['accounts'][$p]??null)!==$before)
                     throw new RuntimeException('配置已变化，请刷新后重试');
-                th_photo_settings($state);
+                th_photo_settings($state,$input);
             });
             if ($action==='verify') th_photo_reply(['ok'=>true,'message'=>'测试通过，图片设置已保存']);
             th_photo_reply(['ok'=>true,'message'=>'图片设置已保存']);
@@ -420,8 +449,8 @@ function th_photo_endpoint($web) {
             $more=$action==='clean' ? count($left['trash'])>0 : th_photo_due($left);
             th_photo_reply(['ok'=>true,'message'=>'清理完成','more'=>$n>0 && $more]);
         } elseif ($action==='move') {
-            $from=$_POST['from']??'';
-            if (!is_string($from) || ($_POST['target']??'')!==$s['provider']) throw new RuntimeException('迁移目标已改变，请刷新页面');
+            $from=$input['from']??'';
+            if (!is_string($from) || ($input['target']??'')!==$s['provider']) throw new RuntimeException('迁移目标已改变，请刷新页面');
             $moved=th_photo_migrate($s,$from);
             th_photo_reply(['ok'=>true,'more'=>$moved,'message'=>'迁移完成']);
         }

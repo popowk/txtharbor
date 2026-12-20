@@ -319,7 +319,25 @@ async function checkPhotos(browser,errors) {
   const [probe]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('media=test')),test.click()]);
   assert.equal(probe.status(),200,await probe.text());
   assert.ok(!probe.request().postData().includes('ignored-value'));
+  assert.match(probe.request().headers()['content-type'],/^application\/json/);
+  const packet=probe.request().postDataJSON();
+  assert.ok(!Object.hasOwn(packet.fields,'csrf') && packet.fields.mode==='admin' && packet.fields.r2_secret==='dummy-password');
+  assert.ok(/^[a-f0-9]{64}$/.test(packet.proof));
   await page.waitForFunction(()=>document.querySelector('#photo-settings output').textContent.includes('均成功'));
+  // Rejected requests must never save fields, even if the browser has a valid admin session.
+  const headers={'X-TxtHarbor':'settings','Content-Type':'application/json'};
+  const post=async (body,extra={})=>page.request.post('/admin.php?media=save',{headers:{...headers,...extra},data:body});
+  const save={...packet,action:'save'};
+  assert.equal((await post({...save,proof:'invalid'})).status(),403);
+  assert.equal((await post({...save,proof:undefined})).status(),403);
+  assert.equal((await post(save,{'Sec-Fetch-Site':'cross-site'})).status(),403);
+  assert.equal((await post(save,{'X-TxtHarbor':'invalid'})).status(),403);
+  assert.equal((await post(packet)).status(),400);
+  assert.equal((await post('{')).status(),400);
+  assert.equal((await post('x'.repeat(16385))).status(),413);
+  assert.equal((await guest.request.post('/admin.php?media=save',{headers,data:save})).status(),401);
+  assert.ok(!fs.readFileSync(path.join(root,'data/cloud_photos.php'),'utf8').includes('dummy-password'));
+  console.log('PASS: JSON settings keep session checks and reject missing proof, invalid source, damaged and oversized bodies before saving');
   const submit=form.locator('button[type=submit]');
   const fail=path.join(root,'fake-bucket/fail-GET');
   fs.writeFileSync(fail,'');

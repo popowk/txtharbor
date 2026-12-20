@@ -1,4 +1,4 @@
-/* TxtHarbor-build:1.6.1 */
+/* TxtHarbor-build:1.6.2 */
 /*
 * 程序名称：162100留言本（吧）
 * 程序编码：UTF-8
@@ -523,7 +523,7 @@ main.sendManagement = async function(form, data, chosen) {
         }
         if (action === 'del') {
             chosen.forEach(function(box) { box.closest('.message-card').remove(); });
-            if (result.cleanup) main.sweepPhotos(data.get('delete_token'));
+            if (result.cleanup) main.sweepPhotos();
             var badge = document.querySelector('.archive-total');
             var count = Math.max(0, Number(badge.textContent) - chosen.length);
             badge.textContent = String(count);
@@ -647,9 +647,11 @@ main.syncArchive = async function(form, options, deleted) {
     if (typeof document.addEventListener !== 'function') return;
     const refPattern = /!\[[^\]\n]{0,180}\]\(th:([a-f0-9]{32})\)/gu;
     const media = 'run.php?media=';
-    async function command(action, data) {
-        const r = await fetch('admin.php?media='+action, {method:'POST',body:data,credentials:'same-origin',
-            headers:{'X-TxtHarbor':'settings'},cache:'no-store',redirect:'error'});
+    async function command(action, fields={}, proof='') {
+        const r = await fetch('admin.php?media='+action, {method:'POST',credentials:'same-origin',
+            body:JSON.stringify({action,fields,proof}),
+            headers:{'X-TxtHarbor':'settings','Content-Type':'application/json; charset=UTF-8'},
+            cache:'no-store',redirect:'error'});
         const json = await r.json().catch(()=>null);
         if (!r.ok || !json || !json.ok) {
             const error=new Error(json?.message || '设置接口响应异常（HTTP '+r.status+'），请检查站点缓存和访问规则');
@@ -658,11 +660,16 @@ main.syncArchive = async function(form, options, deleted) {
         }
         return json;
     }
-    main.sweepPhotos = async function(token) {
+    async function settingsSession() {
+        const session=await command('session');
+        if (!/^[0-9a-f]{64}$/.test(session.settingsProof||'') || !/^[0-9a-f]{64}$/.test(session.csrf||''))
+            throw new Error('图片设置组件版本不一致，请刷新后台并检查站点缓存');
+        return session;
+    }
+    main.sweepPhotos = async function() {
         try {
-            const data = new FormData();
-            data.set('csrf',token);
-            while ((await command('sweep',data)).more) { /* drain bounded server batches */ }
+            const session=await settingsSession();
+            while ((await command('sweep',{},session.settingsProof)).more) { /* drain bounded server batches */ }
         } catch (_) { /* The server keeps the retry queue. */ }
     };
     function uploader(box) {
@@ -798,7 +805,7 @@ main.syncArchive = async function(form, options, deleted) {
             out.textContent='';
         }
         provider.onchange=choose;choose();
-        if (form.dataset.sweep==='1') main.sweepPhotos(form.elements.csrf.value);
+        if (form.dataset.sweep==='1') main.sweepPhotos();
         form.addEventListener('invalid',e=>{if(e.target.closest('details')) e.target.closest('details').open=true;},true);
         let running=false,dirty=false;
         form.oninput=()=>{dirty=true;};
@@ -840,8 +847,10 @@ main.syncArchive = async function(form, options, deleted) {
             if (action==='move' && !confirm('逐张复制并回读校验，通过后清理原空间副本。请保持页面打开，继续吗？')) return;
             const login=form.querySelector('[data-login]');
             login.hidden=true;
-            const data=new FormData(form);
-            if (action==='move') {data.set('from',b.dataset.from);data.set('target',form.dataset.provider);}
+            // Nothing from the credential fields is needed for queue operations.
+            const fields=action==='move'?{from:b.dataset.from,target:form.dataset.provider}:
+                action==='clean'?{}:Object.fromEntries(new FormData(form));
+            delete fields.csrf;
             running=true;
             const enabled=form.querySelectorAll('button:enabled, input:enabled, select:enabled');
             enabled.forEach(el=>el.disabled=true);
@@ -849,19 +858,17 @@ main.syncArchive = async function(form, options, deleted) {
             out.className='';
             try {
                 // Check the same endpoint before sending any credentials. Never replay a write.
-                const session=await command('session',null);
-                if (!/^[0-9a-f]{64}$/.test(session.csrf||'')) throw new Error('未取得表单校验码，请检查站点缓存');
+                const session=await settingsSession();
                 form.elements.csrf.value=session.csrf;
                 site.elements.delete_token.value=session.csrf;
-                data.set('csrf',session.csrf);
                 let r,n=0;
                 do {
-                    r=await command(action,data);
+                    r=await command(action,fields,session.settingsProof);
                     if (r.more) out.textContent=action==='move'?'已迁移 '+(++n)+' 张':'正在清理…';
                 } while (r.more);
                 out.textContent=r.message;
                 if (action!=='test') {
-                    if (action==='move') await main.sweepPhotos(data.get('csrf'));
+                    if (action==='move') await main.sweepPhotos();
                     setTimeout(()=>location.reload(),650);
                     return;
                 }
@@ -888,7 +895,7 @@ main.syncArchive = async function(form, options, deleted) {
     document.addEventListener('DOMContentLoaded',()=>{
         document.querySelectorAll('.photo-picker').forEach(uploader);
         const sweep=document.querySelector('[data-photo-sweep="1"]');
-        if (sweep) main.sweepPhotos(sweep.value);
+        if (sweep) main.sweepPhotos();
         const shell=document.querySelector('.settings-shell');
         if (shell) settings(shell);
     });
