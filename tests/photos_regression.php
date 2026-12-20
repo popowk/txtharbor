@@ -57,7 +57,33 @@ th_photo_update(function(&$s)use($keys){$s['mode']='admin';$s['daily']=2;$s['acc
 $pic=imagecreatetruecolor(600,300);
 $bytes=['full'=>th_photo_webp($pic,2048),'small'=>th_photo_webp($pic,400)];
 verify_photo(getimagesizefromstring($bytes['small'])[0]===400,'thumbnail dimensions');
-$id=th_photo_store('r2',$bytes,$owner);
+ob_start();imagepng($pic);$png=ob_get_clean();
+ob_start();imagejpeg($pic);$jpg=ob_get_clean();
+foreach (['png'=>$png,'jpg'=>$jpg,'webp'=>$bytes['full']] as $ext=>$raw) {
+    $obj=th_photo_objects(str_repeat('d',32),['original'=>$raw])['original'];
+    verify_photo(str_ends_with($obj['path'],'-original.'.$ext),'original type detected from content '.$ext);
+    foreach (TH_CLOUDS as $p=>$label) {
+        $saved=th_cloud_request($p,$keys,'PUT',$obj,$raw);
+        $saved['sha256']=hash('sha256',$raw);
+        verify_photo(th_cloud_image($p,$keys,$saved)===$raw,"$p preserves original $ext bytes");
+        if ($p==='imagekit') {
+            touch($base.'/fake-bucket/alter-imagekit');
+            reject_photo(fn()=>th_cloud_image($p,$keys,$saved),'reject changed original '.$ext);
+            unlink($base.'/fake-bucket/alter-imagekit');
+        }
+        th_cloud_request($p,$keys,'DELETE',$saved);
+    }
+}
+reject_photo(fn()=>th_cloud_type('txtharbor/'.str_repeat('a',32).'-original.php'),'reject non-image object suffix');
+reject_photo(fn()=>th_photo_objects(str_repeat('a',32),['original'=>'invalid']),'reject invalid original');
+$all=$bytes+['original'=>$png];
+$size=array_sum(array_map('strlen',$all));
+th_photo_update(function(&$s)use($size){$s['limits']['r2']=1;$s['pending']['other']=['provider'=>'r2','size'=>1000001-$size,'at'=>time()];});
+reject_photo(fn()=>th_photo_store('r2',$all,$owner),'reserve original and both previews together before upload');
+verify_photo(!glob($base.'/fake-bucket/*'),'quota failure leaves no cloud objects');
+th_photo_update(function(&$s){unset($s['pending']['other']);$s['limits']['r2']=9000;});
+$id=th_photo_store('r2',$all,$owner);
+verify_photo(th_photo_stats(th_photo_read(),'r2')['bytes']===$size,'total includes original and previews');
 $body='![截图](th:'.$id.')';
 verify_photo(str_contains(th_md_render($body),'class="photo-open"') && !str_contains(th_md_render(' ' . chr(96).$body.chr(96)),'class="photo-open"'),'Markdown display and inline code');
 reject_photo(fn()=>th_photo_validate_refs(th_photo_read(),[$id],[$id],'other'),'session-bound uploads');
@@ -76,7 +102,9 @@ unlink($base.'/fake-bucket/alter-imagekit');
 verify_photo(th_photo_read()['files'][$id]['provider']==='qiniu' && th_photo_collect(8,true)===2,'only the partial copy and earlier source are queued');
 th_photo_migrate(th_photo_read(),'qiniu');
 verify_photo(th_photo_read()['files'][$id]['provider']==='imagekit' && th_photo_read()['files'][$id]['entry']==='entry1','successive cloud migrations preserve attachment and owner');
-$draft=th_photo_store('imagekit',$bytes,$owner);
+$migrated=th_photo_read()['files'][$id]['objects']['original'];
+verify_photo(th_cloud_image('imagekit',$keys,$migrated)===$png,'R2 to Qiniu to ImageKit retains the exact original');
+$draft=th_photo_store('imagekit',$all,$owner);
 reject_photo(fn()=>th_photo_store('imagekit',$bytes,$owner),'daily cap applies across all providers');
 th_photo_update(function(&$s)use($draft){$s['files'][$draft]['at']-=100000;});
 th_photo_detach(['entry1'=>true]);

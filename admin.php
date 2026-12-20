@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.6.3 */
+/* TxtHarbor-build:1.6.4 */
 
 /*
 * 程序名称：162100留言本（吧）
@@ -184,9 +184,9 @@ th_num('每 IP 每天（张）','daily',$photos['daily'],1,9999);
 th_num('草稿保留（小时）','hours',$photos['hours'],1,168);
 th_num('WebP 质量（50–95）','quality',$photos['quality'],50,95);
 ?>
-</div><small>JPG、PNG、静态 WebP · 长边最多 2048 px · PHP 上传上限 <?= text_v2_html(ini_get('upload_max_filesize')) ?>，请求上限 <?= text_v2_html(ini_get('post_max_size')) ?>。</small></details>
+</div><small>JPG、PNG、静态 WebP · 保留原图，预览长边最多 2048 px · PHP 上传上限 <?= text_v2_html(ini_get('upload_max_filesize')) ?>，请求上限 <?= text_v2_html(ini_get('post_max_size')) ?>。</small></details>
 <details class="pref-group"><summary>清理与迁移</summary>
-<small>统计仅含本站上传的图片和缩略图，实际计费以云端为准。切换默认存储不会搬动旧图。</small>
+<small>统计含本站上传的原图、大图和缩略图，实际计费以云端为准。切换默认存储不会搬动旧图。</small>
 <?php foreach ($photos['accounts'] as $key=>$unused):
     $stat=th_photo_stats($photos,$key); ?>
 <div class="pref-row"><span><?= TH_CLOUDS[$key] ?> · <?= $stat['count'] ?> 张 · 待清理 <?= $stat['waiting'] ?></span>

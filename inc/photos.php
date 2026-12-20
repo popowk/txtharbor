@@ -170,7 +170,9 @@ function th_photo_encode($file,$s) {
     $cap=function_exists('ini_parse_quantity') ? ini_parse_quantity($memory) : -1;
     if ($cap>0 && memory_get_usage(true)+$info[0]*$info[1]*9+25165824>$cap)
         throw new RuntimeException('图片超出服务器处理能力，请缩小后上传');
-    $img=@imagecreatefromstring(file_get_contents($path));
+    $original=file_get_contents($path);
+    if ($original===false || strlen($original)!==filesize($path)) throw new RuntimeException('原图读取失败');
+    $img=@imagecreatefromstring($original);
     if (!$img) throw new RuntimeException('无法读取图片');
     if ($info[2]===IMAGETYPE_JPEG && function_exists('exif_read_data')) {
         $direction=(int)(@exif_read_data($path)['Orientation']??1);
@@ -178,7 +180,7 @@ function th_photo_encode($file,$s) {
         $angle=[3=>180,4=>180,5=>90,6=>-90,7=>-90,8=>90][$direction]??0;
         if ($angle) $img=imagerotate($img,$angle,0);
     }
-    return ['full'=>th_photo_webp($img,2048,$s['quality']),'small'=>th_photo_webp($img,400,min(78,$s['quality']))];
+    return ['full'=>th_photo_webp($img,2048,$s['quality']),'small'=>th_photo_webp($img,400,min(78,$s['quality'])),'original'=>$original];
 }
 function th_photo_reserve(&$s,$p,$id,$size,$charge) {
     $now=time();
@@ -204,29 +206,47 @@ function th_photo_retire(&$s,$record) {
     $record['retry']=0;
     $s['trash'][bin2hex(random_bytes(12))]=$record;
 }
-// Upload both variants first. Migration switches references only after a successful read-back.
+// Derive suffixes from validated bytes. Older records may only contain full and small.
+function th_photo_objects($nonce,$variants) {
+    $suffix=['full'=>'.webp','small'=>'-sm.webp'];
+    if (isset($variants['original'])) {
+        $info=@getimagesizefromstring($variants['original']);
+        $suffix['original']='-original.'.match ($info[2]??null) {
+            IMAGETYPE_JPEG=>'jpg',IMAGETYPE_PNG=>'png',IMAGETYPE_WEBP=>'webp',
+            default=>throw new RuntimeException('不支持的原图格式'),
+        };
+    }
+    $objects=[];
+    foreach ($variants as $name=>$bytes) {
+        if (!isset($suffix[$name])) throw new RuntimeException('图片类型异常');
+        $objects[$name]=['path'=>'txtharbor/'.$nonce.$suffix[$name]];
+    }
+    return $objects;
+}
+// Upload every variant before publishing. Migrations require a successful read-back.
 function th_photo_store($p,$variants,$owner,$source=null) {
     $nonce=bin2hex(random_bytes(16));
     $id=$source['id']??$nonce;
     $size=array_sum(array_map('strlen',$variants));
-    $account=th_photo_update(function(&$s)use($p,$nonce,$size,$source){
+    $objects=th_photo_objects($nonce,$variants);
+    $account=th_photo_update(function(&$s)use($p,$nonce,$size,$source,$objects){
         $account=th_photo_reserve($s,$p,$nonce,$size,!$source);
         if (!$account) throw new RuntimeException('图片空间未配置');
         if ($p==='qiniu' && empty($account['traffic'])) throw new ThPhotoQuota('七牛直连下载额度未设置');
-        if ($p!=='imagekit') foreach (['full'=>'','small'=>'-sm'] as $name=>$suffix)
-            $s['pending'][$nonce]['objects'][$name]=['path'=>'txtharbor/'.$nonce.$suffix.'.webp'];
+        if ($p!=='imagekit') $s['pending'][$nonce]['objects']=$objects;
         return $account;
     });
     $record=['provider'=>$p,'size'=>$size,'id'=>$id,'entry'=>$source['entry']??'','owner'=>$owner,'at'=>time(),'objects'=>[]];
     try {
         foreach ($variants as $name=>$bytes) {
-            $object=['path'=>'txtharbor/'.$nonce.($name==='small'?'-sm':'').'.webp'];
+            $object=$objects[$name];
             try { $record['objects'][$name]=th_cloud_request($p,$account,'PUT',$object,$bytes); }
             catch (ThPhotoQuota $e) { throw $e; }
             catch (Throwable $e) {
                 if ($p!=='imagekit') $record['objects'][$name]=$object;
                 throw $e;
             }
+            if ($name==='original') $record['objects'][$name]['sha256']=hash('sha256',$bytes);
             if ($source) {
                 $check=th_cloud_image($p,$account,$record['objects'][$name]);
                 if ($check!==$bytes) throw new RuntimeException('迁移校验失败');
@@ -397,7 +417,8 @@ function th_photo_endpoint($web) {
     try {
         if ($web['site_close']===1 && !$admin) {http_response_code(404);exit;}
         $s=th_photo_read();
-        if ($action==='view' && $_SERVER['REQUEST_METHOD']==='GET') {
+        $download=$action==='download';
+        if (($action==='view' || $download) && $_SERVER['REQUEST_METHOD']==='GET') {
             $id=$_GET['photo']??'';
             $file=is_string($id)?($s['files'][$id]??null):null;
             $entry=$file && $file['entry']!=='' ? th_entry_find($file['entry']) : null;
@@ -406,8 +427,23 @@ function th_photo_endpoint($web) {
             }
             if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
             $p=$file['provider'];
-            $data=th_cloud_image($p,$s['accounts'][$p],$file['objects'][isset($_GET['small'])?'small':'full']);
-            header('Content-Type: image/webp');
+            $original=$file['objects']['original']??null;
+            $best=$original??$file['objects']['full'];
+            $object=$download?$best:$file['objects'][isset($_GET['small'])?'small':'full'];
+            $mime=th_cloud_type($object['path']);
+            if (!$download && $mime!=='image/webp') {http_response_code(404);exit;}
+            $data=th_cloud_image($p,$s['accounts'][$p],$object);
+            header('Content-Type: '.$mime);
+            if ($download) {
+                $suffix=$original?'original':'preview';
+                $filename='TxtHarbor-'.substr($id,0,12).'-'.$suffix.'.'.pathinfo($object['path'],PATHINFO_EXTENSION);
+                header('Content-Disposition: attachment; filename="'.$filename.'"');
+                header("Content-Security-Policy: default-src 'none'; sandbox");
+            } elseif (!isset($_GET['small'])) {
+                header('X-Photo-Variant: '.($original?'original':'preview'));
+                header('X-Photo-Format: '.pathinfo($best['path'],PATHINFO_EXTENSION));
+                header('X-Photo-Bytes: '.(int)($best['size']??strlen($data)));
+            }
             echo $data;exit;
         }
         if ($_SERVER['REQUEST_METHOD']!=='POST') {http_response_code(405);exit;}
@@ -456,7 +492,7 @@ function th_photo_endpoint($web) {
         }
         http_response_code(404);exit;
     } catch (Throwable $e) {
-        if ($action==='view') {http_response_code($e instanceof ThPhotoQuota?429:502);exit;}
+        if ($action==='view' || $action==='download') {http_response_code($e instanceof ThPhotoQuota?429:502);exit;}
         $message=$e instanceof RuntimeException ? $e->getMessage() : '图片操作失败，请检查扩展和存储配置';
         th_photo_reply(['ok'=>false,'message'=>$message],$e instanceof ThPhotoQuota?429:422);
     }
@@ -482,6 +518,7 @@ function th_photo_editor() {
       <input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
       <button type="button" class="tool-button photo-choose"><svg viewBox="0 0 24 24" class="th-icon" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m4 18 5-4 3 2 4-5 5 6"/></svg>添加图片</button>
       <small>可粘贴或拖入 · 每条 <?= (int)$s['count'] ?> 张 · 单张 <?= round(th_photo_max_bytes($s)/1048576,2) ?> MB</small>
+      <small class="photo-original-note">可查看留言的人能下载原图，原图可能包含拍摄地点等信息。</small>
       <div class="photo-list" aria-live="polite"></div>
     </div>
     <?php

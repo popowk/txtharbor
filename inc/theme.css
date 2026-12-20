@@ -1,4 +1,4 @@
-/* TxtHarbor-build:1.6.3 */
+/* TxtHarbor-build:1.6.4 */
 /* Light + dark visual system for TxtHarbor. Loaded after the existing layout stylesheet. */
 :root[data-theme="dark"] { color-scheme: dark; }
 :root[data-theme="light"] {
@@ -351,10 +351,19 @@
 .photo-row span {overflow-wrap:anywhere}
 .app-page .photo-open {display:inline-flex;max-width:100%;vertical-align:top;cursor:zoom-in}
 .app-page .photo-open img {height:148px;width:200px;max-width:100%;object-fit:contain;border-radius:10px;background:var(--panel-2)}
-.photo-viewer {position:fixed;inset:0;margin:auto;padding:0;border:none;border-radius:12px;background:var(--panel);color:var(--ink);max-width:96vw;max-height:94vh;overflow:hidden}
+.photo-original-note {flex-basis:100%}
+.app-page .photo-viewer {position:fixed;inset:0;margin:auto;padding:0;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);width:fit-content;min-width:min(310px,94vw);max-width:94vw;max-height:94vh;overflow:hidden;box-shadow:0 12px 60px #0004}
 .photo-viewer::backdrop {background:rgba(4,10,20,.84)}
-.photo-viewer img {display:block;max-width:96vw;max-height:94vh;object-fit:contain;cursor:zoom-out}
-.app-page .photo-viewer button {position:absolute;right:10px;top:10px;background:#091322bd;border:1px solid #ffffff60;border-radius:50%;color:white;font-size:22px;width:34px;height:34px;line-height:1}
+.photo-viewer [hidden] {display:none!important}
+.photo-viewer img {display:block;margin:auto;max-width:94vw;max-height:calc(94vh - 60px);max-height:calc(94dvh - 60px);object-fit:contain;cursor:zoom-out}
+.photo-tools {display:flex;align-items:center;gap:8px;min-height:54px;padding:0 10px 0 14px;background:var(--panel)}
+.photo-tools [role=status] {margin-right:auto;font-size:12px;line-height:1.5;color:var(--muted);font-variant-numeric:tabular-nums}
+.app-page .photo-tools .photo-download,.app-page .photo-tools button {display:inline-flex;align-items:center;justify-content:center;flex:none;height:36px;border:none;cursor:pointer;text-decoration:none}
+.app-page .photo-tools .photo-download {padding:0 11px;border-radius:9px;gap:5px;background:#08756d;color:#fff;font-size:13px;font-weight:600}
+.photo-download .th-icon {width:16px;height:16px;stroke:currentColor;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.8}
+.app-page .photo-tools button {padding:0;border-radius:50%;width:36px;background:var(--panel-2);color:var(--ink);font-size:23px;line-height:1}
+.app-page .photo-tools .photo-download:hover {background:#06635c}
+.app-page .photo-tools button:hover {background:var(--tint)}
 @media(min-width:900px){.prefs[data-section=site]>.prefs-grid,.prefs details .prefs-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:600px){.prefs{padding:14px}.settings-tabs{padding:0 14px}.prefs-grid{gap:10px}.photo-picker .photo-row{width:100%}.photo-row .photo-remove{margin-left:auto}.provider-box .prefs-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:359px){.prefs-grid{grid-template-columns:minmax(0,1fr)}}
