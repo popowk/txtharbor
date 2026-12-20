@@ -1,4 +1,4 @@
-/* TxtHarbor-build:1.5.10 */
+/* TxtHarbor-build:1.5.11 */
 /*
 * 程序名称：162100留言本（吧）
 * 程序编码：UTF-8
@@ -458,7 +458,12 @@ main.manage = function(action, singleId) {
         main.notify('请填写回复内容', true);
         return false;
     }
-    if (action === 'del' && !confirm('确定永久删除' + (id ? '这条' : '选中的 ' + chosen.length + ' 条') + '留言吗？此操作不可撤销。')) return false;
+    if (action === 'del') {
+        var draft = form.elements.reply_id && form.elements.content.value.trim() &&
+            chosen.some(function(box) { return box.value === form.elements.reply_id.value; });
+        if (!confirm('确定永久删除' + (id ? '这条' : '选中的 ' + chosen.length + ' 条') +
+            '留言吗？' + (draft ? '未发送的回复草稿也会被清除。' : '') + '此操作不可撤销。')) return false;
+    }
     if (!window.fetch || !window.FormData || !window.DOMParser) {
         if (singleId) boxes.forEach(function(box) { box.checked = box.value === singleId; });
         form.elements.act.value = action;
@@ -526,21 +531,25 @@ main.sendManagement = async function(form, data, chosen) {
         await main.syncArchive(form, options, action === 'del' ? ids : null);
     } catch (_) {
         // A lost acknowledgement does not imply a failed write. Only read back.
-        if (!confirmed && !received && window.AbortController) {
+        if (!confirmed && !received) {
             clearTimeout(timeout);
-            controller = new AbortController();
-            options.signal = controller.signal;
-            timeout = setTimeout(function() { controller.abort(); }, 5000);
+            if (controller) {
+                controller = new AbortController();
+                options.signal = controller.signal;
+                timeout = setTimeout(function() { controller.abort(); }, 5000);
+            }
             try {
                 await main.syncArchive(form, options);
                 main.notify('未收到回执，已重新读取列表，请核对结果', true);
                 return;
             } catch (_) { /* Leave cards and drafts intact if offline. */ }
         }
-        main.notify(confirmed ? '操作已保存，列表同步失败，请刷新查看' : '未能确认结果，请刷新核对，避免重复提交', true);
+        if (received) main.notify(result.message + ' 列表同步失败，请刷新核对。', true);
+        else main.notify(confirmed ? '操作已保存，列表同步失败，请刷新查看' : '未能确认结果，请刷新核对，避免重复提交', true);
     } finally {
         clearTimeout(timeout);
-        pending.forEach(function(el) { el.disabled = !!el.closest('#replydiv[hidden]'); });
+        // Only the required textarea must stay disabled when the editor closes.
+        pending.forEach(function(el) { el.disabled = el.tagName === 'TEXTAREA' && !!el.closest('#replydiv[hidden]'); });
         form.removeAttribute('aria-busy');
     }
 };
@@ -565,12 +574,26 @@ main.syncArchive = async function(form, options, deleted) {
     fresh.querySelectorAll('.message-meta input').forEach(function(box) { box.checked = checked.has(box.value); });
     var editor = form.querySelector('#replydiv:not([hidden])');
     if (editor) {
-        var target = doc.getElementById('reply_' + form.elements.reply_id.value);
-        if (target) {
-            fresh.querySelector('#replydiv').remove();
-            target.appendChild(editor);
-        } else if (form.elements.content.value.trim()) {
-            throw new Error('Draft no longer on this page');
+        var replyId = form.elements.reply_id.value;
+        var target = fresh.querySelector('#reply_' + replyId);
+        var next = fresh.querySelector('#replydiv');
+        if (!next) throw new Error('Management session changed');
+        // Copy into the new form, leaving the old draft intact if sync fails.
+        // Never redirect a draft to another message when its target disappears.
+        if (target || form.elements.content.value.trim()) {
+            if (target) target.appendChild(next);
+            else {
+                fresh.prepend(next);
+                next.querySelector('legend').textContent = '原留言已不在本页，请先复制回复草稿';
+                next.querySelector('button').hidden = true;
+            }
+            next.hidden = false;
+            next.querySelector('[name="reply_id"]').value = replyId;
+            var content = next.querySelector('textarea');
+            content.value = form.elements.content.value;
+            content.disabled = false;
+            content.readOnly = !target;
+            next.querySelector('#max_words_content').textContent = editor.querySelector('#max_words_content').textContent;
         }
     }
     if (fresh.dataset.page === '1') url.searchParams.delete('p');

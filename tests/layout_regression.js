@@ -95,9 +95,17 @@ async function checkManagement(browser, errors) {
 
   await page.goto(manageURL);
   const checkbox = () => cards.last().locator('.message-meta input');
-  await checkbox().check();
+  const replyButton = page.locator('#replydiv button');
+  const draft = page.locator('#replydiv textarea');
+  await form.locator('[name=delete_token]').evaluate(el=>el.value='invalid');
+  await submit(single(),403);
+  await form.locator('[name=delete_token]').evaluate((el,value)=>el.value=value,denied);
   await cards.first().getByText('回复',{exact:true}).click();
-  await page.locator('#replydiv textarea').fill('测试回复 <b>原文</b>');
+  assert.ok(await replyButton.isEnabled());
+  assert.ok(await draft.isEditable());
+  console.log('PASS: failed delete does not disable subsequent replies');
+  await checkbox().check();
+  await draft.fill('测试回复 <b>原文</b>');
   await batch('更改分类').click();
   assert.deepEqual(await page.locator('#manage_area label span').allTextContents(),['留言','工作']);
   await page.locator('#manage_area').getByText('工作',{exact:true}).click();
@@ -141,6 +149,8 @@ async function checkManagement(browser, errors) {
   await submit(batch('删除'),409);
   assert.equal(await cards.count(),9);
   assert.equal(fs.statSync(path.join(root,'data/index.txt')).size,135);
+  await cards.first().getByText('回复',{exact:true}).click();
+  await draft.fill('未发出的草稿');
   const originalPosts = posts;
   loseResponse = true;
   await single().click();
@@ -148,6 +158,21 @@ async function checkManagement(browser, errors) {
   assert.equal(await cards.count(),8);
   assert.equal(posts,originalPosts+1);
   assert.match(await page.locator('#text-toast').innerText(),/重新读取列表/);
+  assert.equal(await draft.inputValue(),'未发出的草稿');
+  assert.ok(await draft.isVisible());
+  assert.ok(!await draft.isEditable());
+  assert.ok(await replyButton.isHidden());
+  assert.equal(await cards.locator('#replydiv').count(),0);
+  accept = false;
+  await cards.first().getByText('回复',{exact:true}).click();
+  assert.equal(await draft.inputValue(),'未发出的草稿');
+  accept = true;
+  await cards.first().getByText('回复',{exact:true}).click();
+  assert.equal(await draft.inputValue(),'');
+  assert.ok(await draft.isEditable());
+  assert.ok(await replyButton.isVisible());
+  assert.equal(posts,originalPosts+1);
+  console.log('PASS: missing target preserves draft without keeping a stale card or changing its recipient');
   const request = await page.request.post('/run.php',{form:{
     act:'del',ajax:'1',selection_count:'2','id[]':await checkbox().inputValue(),
     delete_token:await form.locator('[name=delete_token]').inputValue()
@@ -155,9 +180,19 @@ async function checkManagement(browser, errors) {
   assert.equal(request.status(),422);
   assert.equal(fs.statSync(path.join(root,'data/index.txt')).size,120);
   console.log('PASS: recover missing acknowledgement by reading once, reject truncated batch');
+  await draft.fill('准备删除这条留言');
+  await submit(single());
+  assert.ok(await draft.isDisabled());
+  assert.equal(await cards.count(),7);
+  await cards.first().getByText('回复',{exact:true}).click();
+  assert.ok(await replyButton.isEnabled());
+  await draft.fill('删除后可以继续回复');
+  await submit(replyButton);
+  assert.equal(await cards.first().locator('.ad_reply .entry-raw').textContent(),'删除后可以继续回复');
+  console.log('PASS: successful deletion closes the old editor and leaves the next reply usable');
   await batch('全选').click();
   const deleted = await submit(batch('删除'));
-  assert.equal(deleted.ids.length,8);
+  assert.equal(deleted.ids.length,7);
   assert.equal(await total.innerText(),'0');
   assert.equal(await page.locator('.archive-empty').count(),1);
   console.log('PASS: approval, last-page fallback, stale selection conflict and multi-delete');

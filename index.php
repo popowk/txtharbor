@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.5.10 */
+/* TxtHarbor-build:1.5.11 */
 
 /*
 * 程序名称：162100留言本（吧）
@@ -224,6 +224,7 @@ if ($managing) {
 <script language="javascript" type="text/javascript">
 <!--
 main.allChoose = function(o, v1, v2) {
+    if (document.getElementById('mainform').getAttribute('aria-busy') === 'true') return;
 	var a = document.getElementsByName(o);
 	for (var i = 0; i < a.length; i++) {
 		if (a[i].checked == false) a[i].checked = v1;
@@ -242,6 +243,9 @@ main.reply = function(id) {
     }
     target.appendChild(editor);
     editor.hidden = false;
+    editor.querySelector('legend').textContent = '管理员回复';
+    editor.querySelector('button').hidden = false;
+    editor.querySelector('textarea').readOnly = false;
     editor.querySelector('textarea').disabled = false;
     editor.querySelector('[name="reply_id"]').value = id;
     document.getElementById('content').focus();
