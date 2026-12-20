@@ -36,6 +36,7 @@ function th_cloud_request($p,$c,$method,$obj,$bytes=null) {
     th_cloud_validate($p,$c);
     $path=$obj['path'];
     if (!preg_match('~^txtharbor/[a-f0-9]{32}(-sm)?\.webp$~D',$path)) throw new RuntimeException('图片路径异常');
+    th_meter_charge($p,$c,$method,$obj);
     if ($p==='imagekit') {
         $auth=[CURLOPT_USERPWD=>$c['secret'].':',CURLOPT_HTTPAUTH=>CURLAUTH_BASIC];
         if ($method==='PUT') {
@@ -43,7 +44,7 @@ function th_cloud_request($p,$c,$method,$obj,$bytes=null) {
                 'useUniqueFileName'=>'false','overwriteFile'=>'false','isPrivateFile'=>'true'];
             $r=json_decode(th_cloud_http('POST','https://upload.imagekit.io/api/v1/files/upload',$data,$auth),true);
             if (empty($r['fileId']) || ($r['filePath']??'')!=='/'.$path) throw new RuntimeException('ImageKit 未确认文件路径');
-            return ['path'=>$path,'fileId'=>$r['fileId']];
+            return ['path'=>$path,'fileId'=>$r['fileId'],'size'=>strlen($bytes)];
         }
         if ($method==='DELETE') {
             if (empty($obj['fileId'])) throw new RuntimeException('缺少 ImageKit 文件 ID');
@@ -63,7 +64,7 @@ function th_cloud_request($p,$c,$method,$obj,$bytes=null) {
     if ($method==='PUT') $headers[]='Content-Type: image/webp';
     $data=th_cloud_http($method,'https://'.$host.'/'.$c['bucket'].'/'.$path,$bytes,[
         CURLOPT_USERPWD=>$c['key'].':'.$c['secret'],CURLOPT_AWS_SIGV4=>'aws:amz:'.$region.':s3',CURLOPT_HTTPHEADER=>$headers]);
-    return $method==='PUT' ? ['path'=>$path] : $data;
+    return $method==='PUT' ? ['path'=>$path,'size'=>strlen($bytes)] : $data;
 }
 function th_cloud_image($p,$c,$obj) {
     $data=th_cloud_request($p,$c,'GET',$obj);
@@ -71,15 +72,41 @@ function th_cloud_image($p,$c,$obj) {
     if (!$info || $info[2]!==IMAGETYPE_WEBP) throw new RuntimeException('云端未返回 WebP 图片，请检查存储设置');
     return $data;
 }
-function th_cloud_check($p,$c) {
+function th_cloud_check($p,$c,$limit=null) {
     th_photo_requirements($p);
     $im=imagecreatetruecolor(4,4);
     $data=th_photo_webp($im,4);
-    $obj=th_cloud_request($p,$c,'PUT',['path'=>'txtharbor/'.bin2hex(random_bytes(16)).'.webp'],$data);
+    $id=bin2hex(random_bytes(16));
+    $path='txtharbor/'.$id.'.webp';
+    th_photo_update(function(&$s)use($id,$p,$data,$limit){
+        if ($limit!==null && th_photo_stats($s,$p)['bytes']+strlen($data)>$limit*1000000)
+            throw new ThPhotoQuota('测试图片超过本站容量上限');
+        th_photo_reserve($s,$p,$id,strlen($data),false);
+    });
+    $obj=null;
     try {
+        $obj=th_cloud_request($p,$c,'PUT',['path'=>$path],$data);
         $read=th_cloud_image($p,$c,$obj);
         if ($read!==$data) throw new RuntimeException('图片回读校验失败');
     } finally {
-        th_cloud_request($p,$c,'DELETE',$obj);
+        try {
+            if ($obj) th_cloud_request($p,$c,'DELETE',$obj);
+            $obj=null;
+        } finally {
+            th_photo_update(function(&$s)use($id,$obj,$p,$c,$path){
+                if ($obj) {
+                    $record=$s['pending'][$id];
+                    $record['objects']=[$obj];
+                    if (($s['accounts'][$p]??null)===$c) th_photo_retire($s,$record);
+                    else {
+                        // Do not save unverified credentials or delete from an unrelated bucket.
+                        error_log('TxtHarbor: manually remove test image '.$path.' from '.$p);
+                        $s['pending'][$id]['manual']=$path;
+                        return;
+                    }
+                }
+                unset($s['pending'][$id]);
+            });
+        }
     }
 }

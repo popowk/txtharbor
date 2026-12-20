@@ -1,4 +1,4 @@
-/* TxtHarbor-build:1.6.0 */
+/* TxtHarbor-build:1.6.1 */
 /*
 * 程序名称：162100留言本（吧）
 * 程序编码：UTF-8
@@ -648,9 +648,14 @@ main.syncArchive = async function(form, options, deleted) {
     const refPattern = /!\[[^\]\n]{0,180}\]\(th:([a-f0-9]{32})\)/gu;
     const media = 'run.php?media=';
     async function command(action, data) {
-        const r = await fetch(media+action, {method:'POST',body:data,credentials:'same-origin',redirect:'error'});
+        const r = await fetch('admin.php?media='+action, {method:'POST',body:data,credentials:'same-origin',
+            headers:{'X-TxtHarbor':'settings'},cache:'no-store',redirect:'error'});
         const json = await r.json().catch(()=>null);
-        if (!r.ok || !json || !json.ok) throw new Error(json?.message || '服务暂时不可用，请稍后再试');
+        if (!r.ok || !json || !json.ok) {
+            const error=new Error(json?.message || '设置接口响应异常（HTTP '+r.status+'），请检查站点缓存和访问规则');
+            error.code=json?.code;
+            throw error;
+        }
         return json;
     }
     main.sweepPhotos = async function(token) {
@@ -797,18 +802,58 @@ main.syncArchive = async function(form, options, deleted) {
         form.addEventListener('invalid',e=>{if(e.target.closest('details')) e.target.closest('details').open=true;},true);
         let running=false,dirty=false;
         form.oninput=()=>{dirty=true;};
+        const paste=form.querySelector('[data-r2-paste]'),feedback=form.querySelector('[data-r2-feedback]');
+        const primary=form.querySelector('[type=submit]'), saveOnly=form.querySelector('[data-op=save]');
+        function updateAction() {
+            const off=form.elements.mode.value==='off';
+            primary.textContent=off?'保存设置（关闭上传）':'测试并保存';
+            saveOnly.hidden=off;
+        }
+        updateAction();
+        form.elements.mode.addEventListener('change',updateAction);
+        paste.oninput=()=>{paste.value='';};
+        paste.onpaste=e=>{
+            e.preventDefault();
+            paste.value='';
+            const raw=e.clipboardData?.getData('text/plain') || '';
+            // Only labelled S3 fields qualify. The general API token is never a fallback.
+            const value=label=>raw.match(new RegExp('(?:^|\\n)\\s*(?:export\\s+)?(?:'+label+')\\s*(?:[:：=]\\s*|\\s+)["\\x27]?([a-zA-Z0-9_+./=-]{5,256})["\\x27]?\\s*(?=\\n|$)','i'))?.[1];
+            const key=value('(?:AWS[_ ]+)?Access[_ ]+Key[_ ]+ID|访问密钥\\s*ID|访问密钥标识');
+            const secret=value('(?:AWS[_ ]+)?Secret[_ ]+Access[_ ]+Key|机密访问密钥|秘密访问密钥|私有访问密钥|访问密钥机密');
+            const account=raw.match(/\b([0-9a-f]{32})\.r2\.cloudflarestorage\.com\b/i)?.[1] || value('Account[_ ]+ID|帐户\\s*ID|账户\\s*ID');
+            if (!key || !secret || !/^[\w-]{5,128}$/.test(key) || secret.length<8) {
+                feedback.textContent='未识别到两项 S3 密钥，请展开下方手动填写。';
+                form.querySelector('.cloud-keys').open=true;
+                return;
+            }
+            form.elements.r2_key.value=key;
+            form.elements.r2_secret.value=secret;
+            if (/^[a-f0-9]{32}$/i.test(account||'')) form.elements.r2_account.value=account.toLowerCase();
+            dirty=true;
+            feedback.textContent=form.elements.r2_account.value?'已识别密钥，请核对账户和桶名。':'已识别密钥，请补充账户 ID。';
+        };
+
         async function act(action,b) {
             if (running) return;
+            if (['save','test','verify'].includes(action) && !form.reportValidity()) return;
             if (['move','clean'].includes(action) && dirty) {out.textContent='请先保存图片设置';return;}
             if (action==='move' && !confirm('逐张复制并回读校验，通过后清理原空间副本。请保持页面打开，继续吗？')) return;
+            const login=form.querySelector('[data-login]');
+            login.hidden=true;
             const data=new FormData(form);
             if (action==='move') {data.set('from',b.dataset.from);data.set('target',form.dataset.provider);}
             running=true;
             const enabled=form.querySelectorAll('button:enabled, input:enabled, select:enabled');
             enabled.forEach(el=>el.disabled=true);
-            out.textContent=action==='test'?'正在测试上传、读取和删除…':'处理中…';
+            out.textContent=['test','verify'].includes(action)?'正在测试上传、读取和删除…':'处理中…';
             out.className='';
             try {
+                // Check the same endpoint before sending any credentials. Never replay a write.
+                const session=await command('session',null);
+                if (!/^[0-9a-f]{64}$/.test(session.csrf||'')) throw new Error('未取得表单校验码，请检查站点缓存');
+                form.elements.csrf.value=session.csrf;
+                site.elements.delete_token.value=session.csrf;
+                data.set('csrf',session.csrf);
                 let r,n=0;
                 do {
                     r=await command(action,data);
@@ -820,10 +865,10 @@ main.syncArchive = async function(form, options, deleted) {
                     setTimeout(()=>location.reload(),650);
                     return;
                 }
-            } catch(e) {out.className='capacity-alert';out.textContent=e.message;}
+            } catch(e) {login.hidden=e.code!=='session';out.className='capacity-alert';out.textContent=e.message;}
             running=false;enabled.forEach(el=>el.disabled=false);
         }
-        form.onsubmit=e=>{e.preventDefault();act('save');};
+        form.onsubmit=e=>{e.preventDefault();act(form.elements.mode.value==='off'?'save':'verify');};
         form.querySelectorAll('[data-op]').forEach(b=>b.onclick=()=>act(b.dataset.op,b));
     }
     document.addEventListener('click',e=>{
@@ -842,6 +887,8 @@ main.syncArchive = async function(form, options, deleted) {
     });
     document.addEventListener('DOMContentLoaded',()=>{
         document.querySelectorAll('.photo-picker').forEach(uploader);
+        const sweep=document.querySelector('[data-photo-sweep="1"]');
+        if (sweep) main.sweepPhotos(sweep.value);
         const shell=document.querySelector('.settings-shell');
         if (shell) settings(shell);
     });

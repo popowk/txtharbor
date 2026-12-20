@@ -1,4 +1,4 @@
-/* TxtHarbor-build:1.6.0 */
+/* TxtHarbor-build:1.6.1 */
 /* Light + dark visual system for TxtHarbor. Loaded after the existing layout stylesheet. */
 :root[data-theme="dark"] { color-scheme: dark; }
 :root[data-theme="light"] {
@@ -358,3 +358,14 @@
 @media(min-width:900px){.prefs[data-section=site]>.prefs-grid,.prefs details .prefs-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:600px){.prefs{padding:14px}.settings-tabs{padding:0 14px}.prefs-grid{gap:10px}.photo-picker .photo-row{width:100%}.photo-row .photo-remove{margin-left:auto}.provider-box .prefs-grid{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:359px){.prefs-grid{grid-template-columns:minmax(0,1fr)}}
+
+.provider-box details,.provider-box [data-r2-paste]{margin-top:10px}
+.provider-box summary,.provider-box a{font-size:13px;color:var(--cyan-bright)}
+.provider-box [data-r2-feedback]:empty{display:none}
+.prefs .provider-box .prefs-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px}
+@media(max-width:600px){.prefs .provider-box .prefs-grid{grid-template-columns:minmax(0,1fr)}.pref-footer output:not(:empty){flex-basis:100%}}
+
+.admin-page .prefs-grid label{background:transparent;padding:0;line-height:1.45;cursor:default}
+.admin-page .settings-shell form.prefs{padding:16px 20px}
+.admin-page .pref-footer a[hidden],.admin-page .pref-footer button[hidden]{display:none}
+@media(max-width:600px){.admin-page .settings-shell form.prefs{padding:12px}}

@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.6.0 */
+/* TxtHarbor-build:1.6.1 */
 
 /*
 * 程序名称：162100留言本（吧）
@@ -688,6 +688,13 @@ elseif (in_array($_POST['act'], array('chk','area_to','del','reply'), true)) :
         try { comb_space(); }
         catch (Throwable $error) { error_log('TxtHarbor free-space update failed: '.$error->getMessage()); }
     }
+    $cleanupError='';
+    try {
+        if (is_file(th_photo_path())) {
+            th_photo_detach($selected);
+            $GLOBALS['th_cloud_cleanup']=th_photo_due(th_photo_read());
+        }
+    } catch(Throwable $e) { $cleanupError='留言已删除，图片清理登记失败，请检查图片索引'; }
     // Never drop access restrictions before the index deletion has succeeded.
     if ($th_deleted_ids) {
         try {
@@ -696,19 +703,12 @@ elseif (in_array($_POST['act'], array('chk','area_to','del','reply'), true)) :
                 return $all;
             });
         } catch (Throwable $e) {
-            management_finish(false, '留言索引已删除，但扩展信息清理失败，请联系管理员检查 data/entry_meta.php', 503);
+            $cleanupError='留言索引已删除，但扩展信息清理失败，请检查 data/entry_meta.php';
         }
     }
-
-    try {
-        if (is_file(th_photo_path())) {
-            th_photo_detach($selected);
-            $GLOBALS['th_cloud_cleanup']=th_photo_due(th_photo_read());
-        }
-    }
-    catch(Throwable $e) { management_finish(false,'留言已删除，图片清理登记失败，请检查图片索引',503); }
     fclose($lock);
-    th_photo_background();
+    th_photo_background(true);
+    if ($cleanupError!=='') management_finish(false,$cleanupError,503);
     management_finish(true, '已删除 '.count($selected).' 条留言');
 
 elseif ($_POST['act'] === 'set') :

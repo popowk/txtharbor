@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.6.0 */
+/* TxtHarbor-build:1.6.1 */
 
 /*
 * 程序名称：162100留言本（吧）
@@ -21,11 +21,30 @@ header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0')
 header('Pragma: no-cache');
 header('Expires: 0');
 
-if (!th_admin_authorized()) {
+$authorized=th_admin_authorized();
+if (isset($_GET['media'])) {
+    require_once __DIR__.'/inc/entries.php';
+    header('X-Content-Type-Options: nosniff');
+    header('Cross-Origin-Resource-Policy: same-origin');
+    if (!$authorized) th_photo_reply(['ok'=>false,'code'=>'session','message'=>'管理员会话已失效。请在新标签页登录，再回到这里重试，已填内容可以保留。'],401);
+    if ($_SERVER['REQUEST_METHOD']!=='POST') th_photo_reply(['ok'=>false,'message'=>'需要 POST 请求'],405);
+    if ($_GET['media']==='session' && ($_SERVER['HTTP_X_TXTHARBOR']??'')==='settings') {
+        // Session changes in another tab should not force the user to re-enter secrets.
+        if (isset($_SERVER['HTTP_SEC_FETCH_SITE']) && $_SERVER['HTTP_SEC_FETCH_SITE']!=='same-origin')
+            th_photo_reply(['ok'=>false,'message'=>'请在本站管理页操作'],403);
+        th_photo_reply(['ok'=>true,'csrf'=>text_v2_delete_token()]);
+    }
+    if (!in_array($_GET['media'],['test','verify','save','move','clean','sweep'],true))
+        th_photo_reply(['ok'=>false,'message'=>'无效的设置操作'],400);
+    th_photo_endpoint($web);
+}
+if (!$authorized) {
     th_admin_login_page($web, 'admin');
     exit;
 }
 require_once __DIR__.'/inc/entries.php';
+try { $meter=th_meter_totals(th_meter_read(),intdiv(time(),86400)); }
+catch(Throwable $e) { $meter=null; }
 try { $photos=th_photo_read(); }
 catch(Throwable $e) { $photos=null; }
 $health=th_runtime_health();
@@ -100,7 +119,7 @@ th_choice('访客可见 IP','ip_show',$web['ip_open']==11?1:0,['隐藏','脱敏�
 <?php if (!$photos): ?>
 <div class="prefs" data-section="images" hidden>图片索引不可用，请检查 data/cloud_photos.php 并从备份恢复。</div>
 <?php else: $p=$photos['provider']; ?>
-<form id="photo-settings" class="prefs" data-section="images" data-provider="<?= $p ?>" data-sweep="<?= th_photo_due($photos)?1:0 ?>" hidden>
+<form id="photo-settings" method="post" class="prefs" data-section="images" data-provider="<?= $p ?>" data-sweep="<?= th_photo_due($photos)?1:0 ?>" hidden>
 <input type="hidden" name="csrf" value="<?= $token ?>">
 <div class="prefs-grid">
 <?php
@@ -119,19 +138,42 @@ th_choice('默认存储','provider',$p,TH_CLOUDS);
 <div class="pref-row"><strong><?= $label ?></strong><small><?= $stats['count'] ?> 张 · <?= number_format($used,2) ?> / <?= $limit ?> MB</small></div>
 <progress aria-label="已用容量" value="<?= $pc ?>" max="100"></progress>
 <small class="<?= $pc>=80?'capacity-alert':'' ?>"><?= $pc>=80?'容量提醒 · ':'' ?>本站剩余 <?= number_format(max(0,$limit-$used),2) ?> MB · 暂存 <?= $stats['temp'] ?> 张 · 待清理 <?= $stats['waiting'] ?> 张</small>
+<?php if ($meter===null): ?><small class="capacity-alert">用量记录异常，请检查 data/cloud_meter.php</small>
+<?php elseif ($name==='r2'): ?>
+<small>近 32 天 · 写入 <?= number_format($meter['writes']??0) ?> / 90 万 · 读取 <?= number_format($meter['reads']??0) ?> / 900 万</small>
+<?php elseif ($name==='imagekit'): ?>
+<small>近 32 天 · 流量 <?= number_format(($meter['ik_bytes']??0)/1000000,2) ?> / 18,000 MB</small>
+<?php else: ?>
+<small>近 32 天 · 写删 <?= number_format($meter['qn_ops']??0) ?> / 9 万 · 读取 <?= number_format($meter['qn_reads']??0) ?> / 90 万 · 直连 <?= number_format(($meter['qn_bytes']??0)/1000000,2) ?> MB</small>
+<?php endif; ?>
+<?php if ($name==='r2'): ?>
+<div class="pref-row"><a href="https://dash.cloudflare.com/?to=/:account/r2/overview" target="_blank" rel="noopener noreferrer">打开 R2 概览 ↗</a><small>账户详细信息 → API 令牌 → 管理</small></div>
+<small>选标准存储、私有桶，令牌仅授权该桶「对象读和写」。</small>
+<input type="password" autocomplete="off" data-r2-paste aria-label="粘贴 R2 凭据" placeholder="粘贴整段 S3 凭据，自动识别密钥">
+<small role="status" data-r2-feedback></small>
+<?php endif; ?>
 <div class="prefs-grid">
 <?php if ($name==='qiniu'): th_choice('存储区域','qiniu_region',$account['region']??'cn-east-1',TH_REGIONS);
 else: ?>
-<label><?= $name==='r2'?'Cloudflare 账户 ID':'ImageKit ID' ?><input name="<?= $name ?>_account" value="<?= text_v2_html($account['account']??'') ?>" placeholder="<?= $name==='r2'?'32 位账户 ID':'仅填 ID，不含域名' ?>"></label>
+<label><?= $name==='r2'?'账户 ID':'ImageKit ID' ?><input name="<?= $name ?>_account" value="<?= text_v2_html($account['account']??'') ?>" placeholder="<?= $name==='r2'?'32 位，可从端点识别':'仅填 ID，不含域名' ?>"></label>
 <?php endif; ?>
 <?php if ($name!=='imagekit'): ?>
-<label>私有空间名称<input name="<?= $name ?>_bucket" value="<?= text_v2_html($account['bucket']??'') ?>" placeholder="Bucket"></label>
-<?php th_secret($name,'key','Access Key ID',$account); endif;
+<label>私有桶名称<input name="<?= $name ?>_bucket" value="<?= text_v2_html($account['bucket']??($name==='r2'?'txtharbor':'')) ?>" placeholder="Bucket"></label>
+<?php endif; ?>
+<?php if ($name==='r2'): ?></div>
+<details class="cloud-keys"><summary><?= empty($account['secret'])?'手动填写密钥':'密钥已保存 · 点击更换' ?></summary><div class="prefs-grid"><?php endif; ?>
+<?php
+if ($name!=='imagekit') th_secret($name,'key','Access Key ID',$account);
 th_secret($name,'secret',$name==='imagekit'?'Private Key':'Secret Access Key',$account);
-th_num('本站容量上限（MB）',$name.'_limit',$limit,1,10000000);
+if ($name==='qiniu') th_num('已确认直连流量（MB）','qiniu_traffic',$account['traffic']??0,0,9000);
 ?>
 </div>
-<div class="pref-row"><small><?= $name==='imagekit'?'使用私有文件，请保留默认访问端点。':'请使用私有桶，关闭匿名访问。' ?></small><button type="button" data-op="test">测试读写</button></div>
+<?php if ($name==='r2'): ?></details>
+<?php elseif ($name==='qiniu'): ?><small class="capacity-alert">七牛直连可能收费。仅填已确认的可用直连额度，填 0 暂停读写，含旧图读取。写删累计达到 4.5 万后只允许删除。</small>
+<?php else: ?><small>使用私有文件，请保留默认访问端点。</small><?php endif; ?>
+<details class="cloud-budget"><summary>本站额度 · 最多 <?= TH_PHOTO_CAPS[$name] ?> MB</summary>
+<div class="prefs-grid"><?php th_num('容量上限（MB）',$name.'_limit',$limit,1,TH_PHOTO_CAPS[$name]); ?></div>
+<small>仅统计本站。请求从升级起按近 32 天累计，失败也计入。其他应用和已有用量请查云端账单。</small></details>
 </section>
 <?php endforeach; ?>
 <details class="pref-group"><summary>压缩与上传限制</summary><div class="prefs-grid">
@@ -154,7 +196,7 @@ th_num('WebP 质量（50–95）','quality',$photos['quality'],50,95);
 <?php endforeach; ?>
 <button type="button" data-op="clean">清理过期草稿与待删除图片</button>
 </details>
-<div class="pref-footer"><output role="status" aria-live="polite"></output><button type="submit" class="primary-button">保存图片设置</button></div>
+<div class="pref-footer"><output role="status" aria-live="polite"></output><a data-login href="admin.php#images" target="_blank" rel="noopener" hidden>在新标签登录</a><button type="button" data-op="test">仅测试</button><button type="button" data-op="save">仅保存</button><button type="submit" class="primary-button">测试并保存</button></div>
 </form>
 <?php endif; ?>
 </section></main>
