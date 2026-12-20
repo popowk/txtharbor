@@ -22,6 +22,18 @@ $index='';$pos=strlen($initial);
 foreach($posts as $post){$index.=str_pad($pos.'|'.strlen($post),INDEX_WIDTH,' ');file_put_contents($base.'/data/file.php',$post,FILE_APPEND);$pos+=strlen($post);}
 file_put_contents($base.'/data/index.txt',$index);
 $entries=th_entries_scan();ok(count($entries)===2,'Read V2 + legacy without schema migration');
+$fixtures = array();
+foreach (array(false,true,false,true,false) as $i=>$pin) {
+    $fixtures[] = array('pos'=>$i, 'pinned'=>$pin, 'expires_at'=>$i===4 ? time()-1 : 0);
+}
+ok(array_column(th_archive_entries($fixtures,1),'pos')===[3,1,2,0],'Newest first, pinned first, expired hidden');
+ok(array_column(th_archive_entries($fixtures,2),'pos')===[1,3,0,2],'Oldest first within both groups');
+$selection=th_selected_entries([$entries[1]['id'],$entries[0]['id'],$entries[1]['id']]);
+ok(array_keys($selection)===array_column($entries,'id'),'Batch resolves stable IDs in index order without duplicates');
+foreach (['15|20|0',str_repeat('f',24),[],null] as $bad) {
+    try { th_selected_entries([$entries[0]['id'],$bad]); ok(false,'Reject stale or malformed selection'); }
+    catch (InvalidArgumentException | RuntimeException $e) { ok(true,'Reject entire invalid batch'); }
+}
 $id=$entries[0]['id'];ok(preg_match('/^[a-f0-9]{24}$/D',$id)===1,'Opaque stable ID');
 ok(strpos($entries[0]['content'],'\\server\\docs')!==false,'Slash fidelity');
 ok($entries[1]['content']==="旧内容\n第二行",'Legacy GBK decode');

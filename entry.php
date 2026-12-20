@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.5.7 */
+/* TxtHarbor-build:1.5.8 */
 /** Single stable-link view and authorized edit/update entry point. */
 header('Content-Type: text/html; charset=UTF-8');
 header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
@@ -122,7 +122,6 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                         $record['edited_at']=time();$record['pinned']=!empty($_POST['pinned']);$record['expires_at']=$expiration;
                         if($mode==='set')$record['password_hash']=$newhash;
                         elseif($mode==='remove')unset($record['password_hash']);
-                        if(!isset($record['media']))$record['media']=array(); // future cloud references only
                         $all[$entry['id']]=$record;return $all;
                     });
                     if ($mode==='set' && is_string($newhash) && $newhash!=='') {
@@ -149,7 +148,6 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['ajax'] ?? '')==='1' && $erro
     echo json_encode(array('ok'=>false,'message'=>$error),JSON_UNESCAPED_UNICODE);
     exit;
 }
-$entry=th_entry_find($entry['id']);
 $locked=!th_entry_unlocked($entry);
 $is_edit=ADMIN_POWER && isset($_GET['edit']);
 $csrf=th_access_csrf();

@@ -9,13 +9,12 @@ if (PHP_VERSION < 5) die(' ERROR! PHP_VERSION 小于 5 ');
 
 $_GET = preg_replace('/[\r\n\'\"\>\<\&]+/i', '', $_GET);
 
-
 /*  ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━┓  */
 /*  ┃ --------数据库file.php--------                       ┃  */
 /*  ┃ 时间戳|类别|内容|是否（留空格开启审核）+管理员回复   ┃  */
 /*  ┃ 0000000000|X|X|X    总计16字节                       ┃  */
 /*  ┃                                                      ┃  */
-/*  ┃ --------索引库index.php--------                      ┃  */
+/*  ┃ --------索引库index.txt--------                      ┃  */
 /*  ┃ 在file.php中的指针位置|数据长度，如：                ┃  */
 /*  ┃ 2147483647|9999      总计约15字节                    ┃  */
 /*  ┃                                                      ┃  */
@@ -24,11 +23,9 @@ $_GET = preg_replace('/[\r\n\'\"\>\<\&]+/i', '', $_GET);
 /*  ┃ 2147483647|9999                                      ┃  */
 /*  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━┛  */
 
-
-$web['cache'] = 1;
 //站点状态
 $web['site_close'] = 0;
-//管理密码 注：忘记密码时以 $web['password'] = 'aa7e25f80cf4f64e990b78a9fc5ebd6c'; 恢复，然后密码用：admin 登录，再进行设置、更改
+// 使用 php tools/hash_password.php 生成自己的管理密码摘要。
 $web['password'] = 'REPLACE_WITH_YOUR_NEW_PASSWORD_HASH';
 //站点名称
 $web['sitename'] = 'TxtHarbor';
@@ -72,12 +69,6 @@ $web['ip_open'] = 11;
 //留言主题需要吗？
 $web['subj_open'] = 10;
 
-
-
-//管理权限
-function confirm_power() {
-	return (!empty($_COOKIE['manage']) && file_get_contents('data/admin_key.php') == '<?php die(); ?>'.$_COOKIE['manage']) ? true : false;
-}
 //获取文件大小
 function my_filesize($file) {
 	$size = 0;
@@ -111,4 +102,3 @@ function file_size($file) {
 	clearstatcache();
 	return $size;
 }
-

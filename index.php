@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.5.7 */
+/* TxtHarbor-build:1.5.8 */
 
 /*
 * 程序名称：162100留言本（吧）
@@ -8,10 +8,6 @@
 * 网址：http://bbs.162100.com
 * 声明：仅供代码爱好者学习交流，禁用于商业目的，请保留此版权信息
 */
-
-header("content-type:text/html; charset=UTF-8");
-//header('Cache-Control:no-cache,must-revalidate');  
-//header('Pragma:no-cache');
 
 require_once('config.php');
 require_once __DIR__.'/inc/admin_auth.php';
@@ -36,21 +32,6 @@ try { th_access_session(); } catch (Throwable $error) {
 if ($web['site_close'] === 1) {
 	header('Location: 0.php');
 	die();
-}
-
-//函数集-----------------------------------------------------------------------------
-
-//页数
-function get_page($n) {
-	global $web;
-	$_GET['p'] = isset($_GET['p']) ? abs((int)$_GET['p']) : 1;
-	if (!$_GET['p'] || $_GET['p'] < 1) {
-		return 1;
-	} elseif ($_GET['p'] > ceil($n / $web['pagesize'])) {
-		return ceil($n / $web['pagesize']);
-	} else {
-		return floor($_GET['p']);
-	}
 }
 
 // 分页：仅在存在多页时显示，记录总数已在标题栏展示。
@@ -105,57 +86,45 @@ function pp($s) {
 	return preg_replace('/\?+$/', '', $s);
 }
 
-function get_list_content_guest() {
-	return '<span class="approved">内容审核中</span>';
-}
-function get_list_content_admin($id, $content) {
-	return '<span class="approved" id="chk_'.$id.'">内容审核中 <a href="run.php?act=chk&amp;id='.$id.'&amp;delete_token='.rawurlencode(text_v2_delete_token()).'" target="lastFrame" onclick="main.addSubmitSafe();">核准</a></span>'.$content;
-}
-
-function get_h2_and_br($text) {
-    // Used by older administrative views only; escape user content.
-    return '<div class="entry-raw">'.text_v2_html(text_v2_legacy($text)).'</div>';
-}
-
-function get_list($loc_len, $pos, $fp2) {
-	global $web, $text_admin_run_check, $thisyear;
-	list($loc, $len) = @explode('|', $loc_len);
-	$len = abs($len);
-	fseek($fp2, $loc, SEEK_SET);
-	$row = @explode('|', fread($fp2, $len));
-
-	$ip_admin = $ip_guest = $ip = '';
-	if ($web['ip_open'] !== 0) {
-		if ($ip = substr($row[0], 10)) {
-			if (ADMIN_POWER) {
-				$ip_admin = '<span title="留言者IP"> - 来自'.$ip.'</span>';
-			} else {
-				if ($web['ip_open'] === 11) {
-					$ip_guest = ' title="留言者IP：'.preg_replace('/\.\d+$/', '.*', $ip).'"';
-				}
-			}
-		}
-	}
-
-	$area = (isset($web['subarea'][$row[1]]) || $ip) ? '<a href="write.php?subarea='.$row[1].'" class="area"'.$ip_guest.'><img src="img/area.png" alt="发表版区" />'.text_v2_html(isset($web['subarea'][$row[1]])?$web['subarea'][$row[1]]:'').''.$ip_admin.'</a>' : '';
-    $row_count = count($row);
-    $entry = isset($GLOBALS['th_entry_by_pos'][$pos]) ? $GLOBALS['th_entry_by_pos'][$pos] : null;
-    if (!$entry) return '';
+function get_list($entry) {
+    global $web, $thisyear, $managing;
+    $loc = $entry['loc'];
+    $len = $entry['len'];
+    $pos = $entry['pos'];
+    $areaId = $entry['area'];
+    $ip = $web['ip_open'] !== 0 ? $entry['ip'] : '';
+    $ipLabel = '';
+    $ipTitle = '';
+    if ($ip !== '') {
+        if (ADMIN_POWER) {
+            $ipLabel = '<span title="留言者IP"> - 来自'.text_v2_html($ip).'</span>';
+        } elseif ($web['ip_open'] === 11) {
+            $masked = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)
+                ? preg_replace('/\.\d+$/', '.*', $ip) : '***';
+            $ipTitle = ' title="留言者IP：'.$masked.'"';
+        }
+    }
+    $area = '';
+    if (isset($web['subarea'][$areaId]) || $ip !== '') {
+        $area = '<a href="write.php?subarea='.rawurlencode($areaId).'" class="area"'.$ipTitle.'><img src="img/area.png" alt="发表版区" />'
+            .text_v2_html($web['subarea'][$areaId] ?? '').$ipLabel.'</a>';
+    }
     $is_pending = $entry['pending'];
     $content = th_entry_body_html($entry, ADMIN_POWER);
-    if ($is_pending && ADMIN_POWER) $content = $text_admin_run_check($loc.'|'.$len.'|'.$pos, $content);
+    if ($is_pending && $managing) {
+        $content = '<span class="approved">内容审核中 <button type="button" onclick="return thManageOne(\'chk\',\''.$entry['id'].'\')">核准</button></span>'.$content;
+    }
     $copy_button = th_entry_controls($entry, ADMIN_POWER);
-    $delete_button = ADMIN_POWER ? '<button type="button" class="delete-entry-btn" onclick="return thDeleteOne(\''.$loc.'|'.$len.'|'.$pos.'\');">删除留言</button>' : '';
+    if ($managing && !$is_pending) {
+        $copy_button .= '<button type="button" class="entry-action" onclick="main.reply(\''.$entry['id'].'\')">回复</button>';
+    }
+    $delete_button = ADMIN_POWER ? '<button type="button" class="delete-entry-btn" onclick="return thManageOne(\'del\',\''.$entry['id'].'\');">删除留言</button>' : '';
 
-	$date = gmdate("Y-m-d H:i:s", substr($row[0], 0, 10) + floatval($web["time_pos"]) * 3600);
+	$date = gmdate("Y-m-d H:i:s", $entry['created_at'] + floatval($web["time_pos"]) * 3600);
 
 	if (strpos($date, $thisyear) !== false) {
 		$date = substr($date, 5, 11);
 	}
-	$pos2 = strpos($date, ' ') + 1;
-	$h = substr($date, $pos2, 2) % 12;
-	$i = substr($date, $pos2 + 3, 2);
-
     $reply_html = '';
     if ($entry['reply'] !== '' && th_entry_public_content($entry)) {
         $reply_id = 'replycopy_'.(int)$pos;
@@ -163,58 +132,37 @@ function get_list($loc_len, $pos, $fp2) {
     }
     return '
   <article class="body rounded message-card" id="area_'.$loc.'|'.$len.'|'.$pos.'">
-    <div class="title"><label for="m_'.$loc.'|'.$len.'|'.$pos.'" class="m"><input name="id[]" id="m_'.$loc.'|'.$len.'|'.$pos.'" type="checkbox" value="'.$loc.'|'.$len.'|'.$pos.'" /></label></div>
+    <div class="title"><label for="m_'.$loc.'|'.$len.'|'.$pos.'" class="m"><input name="id[]" id="m_'.$loc.'|'.$len.'|'.$pos.'" type="checkbox" value="'.$entry['id'].'" /></label></div>
     <div class="texts">
       <div class="title_bottom"><div class="message-meta"><span class="message-dot"></span>'.$area.'<span class="message-date">'.$date.'</span></div>'.($entry['pinned']?'<span class="entry-pin">📌 置顶</span>':'').'<span class="entry-buttons">'.$copy_button.$delete_button.'</span></div>
       <div class="text th-entry-preview" data-preview-limit="'.(defined('MAXHEIGHT_SIZE') ? max(0,min(2000,(int)MAXHEIGHT_SIZE)) : 0).'">'.$content.'</div>
       <button type="button" class="th-expand-entry" aria-expanded="false" hidden>展开全文</button>
       '.$reply_html.'
     </div>
-    <span id="reply_'.$loc.'|'.$len.'|'.$pos.'"></span>
+    '.($managing && !$is_pending ? '<div id="reply_'.$entry['id'].'"></div>' : '').'
   </article>';
 
 }
 //----------------------------------------------------------------------------------
 
-$text = 
-$text_error = 
-$text_order = 
-$text_admin_run_css =
-$text_admin_run_hand = 
-$text_admin_exit = 
-$text_admin_run_login = '';
-$text_admin_run_reply = 'return false;';
-$text_admin_run_check = 'get_list_content_guest';
-
-
-$size = file_size('data/index.txt');
-if ($size % INDEX_WIDTH !== 0) {
-	$text_error = '<div class="warning">程序故障！——数据库索引步长与配置不符，可能配置文件或数据库索引中途被修改/破坏，需要上次正确的配置来恢复正常</div>';
-}
-
+$text = $text_admin_run_css = $text_admin_run_hand = $text_admin_exit = $text_admin_run_login = '';
+$managing = ADMIN_POWER && ($_GET['admin_run'] ?? '') === '1';
+$sort_order = in_array($_GET['order'] ?? '', array('1', '2'), true)
+    ? (int)$_GET['order'] : (int)$web['order'];
 $arr_page = array(10, 30, 50, 100, 200);
-$pp = isset($_GET['order']) && $_GET['order'] == 2 ? '&order=2' : '';
+$pp = '&order='.$sort_order;
 
 if (isset($_GET['pn'])) {
-	if (in_array($_GET['pn'], $arr_page)) {
+	if (in_array($_GET['pn'], array_map('strval', $arr_page), true)) {
 		$web['pagesize'] = $_GET['pn']; //分页记录数
 		$pp .= '&pn='.$web['pagesize'];
 	}
 }
 
 // Metadata-driven index ordering: pin first, then selected order; exclude expired for guests.
-try { $th_entries = th_entries_scan($th_meta); }
+try { $th_visible_entries = th_archive_entries(th_entries_iter($th_meta), $sort_order); }
 catch (Throwable $e) { http_response_code(503); exit('留言索引读取失败，请检查文件完整性。'); }
-$th_visible_entries = array_values(array_filter($th_entries, function ($entry) { return th_entry_visible($entry); }));
-$th_entry_by_pos = array();
-foreach ($th_visible_entries as $entry) $th_entry_by_pos[$entry['pos']] = $entry;
-$sort_order = isset($_GET['order']) && in_array((int)$_GET['order'], array(1, 2), true)
-    ? (int)$_GET['order'] : (int)$web['order'];
-usort($th_visible_entries, function ($a, $b) use ($sort_order) {
-    if ($a['pinned'] !== $b['pinned']) return $a['pinned'] ? -1 : 1;
-    // Old index sequence is stable even when multiple posts share the same timestamp.
-    return $sort_order === 2 ? $a['pos'] <=> $b['pos'] : $b['pos'] <=> $a['pos'];
-});
+unset($th_meta);
 $n = count($th_visible_entries);
 $p = max(1, min((int)($_GET['p'] ?? 1), max(1, (int)ceil($n / $web['pagesize']))));
 $recent_focus_id = '';
@@ -239,78 +187,10 @@ if (isset($_GET['focus_id']) && is_string($_GET['focus_id'])) {
 define('SELF_SCRIPT', preg_replace('/(\?.*)*$/', '', $_SERVER['REQUEST_URI']));
 
 //导入管理模块
-if (isset($_GET['admin_run']) && $_GET['admin_run'] == 1) {
+if (($_GET['admin_run'] ?? '') === '1') {
 	if (ADMIN_POWER) {
 		$pp .= '&admin_run=1';
-		$text_admin_run_css = '
-<style type="text/css">
-.title { display:block !important; }
-</style>
-<script language="javascript" type="text/javascript">
-<!--
-(function() {
-	//获取元素（导航栏）距离浏览器上沿的高度
-	function getOffsetTop(o) { 
-		var t = o.offsetTop;
-		var p = o.offsetParent;
-		while (p != null) {
-			t += p.offsetTop;
-			p = p.offsetParent;
-		}
-		return t;
-	}
-	function fix_nav() {
-		var scrollTop = document.documentElement.scrollTop || window.pageYOffset || document.body.scrollTop;
-		//触发悬停
-		if (scrollTop > navTop) {
-			manage.className = "nav_bar";
-		}
-		//位置还原
-		else {
-			manage.className = "";
-		}
-	}
-	window.onload = function() {
-		manage = document.getElementById("manage"); //导航栏对象，ID自己定
-		navTop = getOffsetTop(manage);
-		window.onresize = fix_nav; //切换浏览器窗口大小时也要计算触发
-		window.onscroll = fix_nav; //滚动条滑动时计算触发
-	};
-})();
-
--->
-</script>
-';
-
-
-		$text_admin_run_reply =  '
-	var chkchk = document.getElementById(\'chk_\'+id+\'\');
-	if (chkchk != null && chkchk.innerHTML != \'\') {
-		main.addSubmitSafe_(\'i\', \'内容审核中，无法回复\');
-		return false;
-	}
-	var replyObj = document.getElementById("replydiv");
-	if (replyObj != null) {
-		try{
-			//replyObj.parentNode.innerHTML = "";
-			replyObj.parentNode.removeChild(replyObj);
-		} catch(e){}
-	}
-	if (document.getElementById(\'reply_\'+id) != null) {
-		document.getElementById(\'reply_\'+id).innerHTML = \'<div id="replydiv" name="replydiv">\
-    <input type="hidden" name="reply_id" value="\'+id+\'" />\
-    <div class="textarea_box">\
-      <fieldset><legend><b>回复：</b></legend>\
-      <div><textarea id="content" name="content" rows="10" style="width:100%;" onKeyUp="main.runGetWordCount();"></textarea>\
-      <div><font id="max_words" class="redword"></font>请将您的发表控制好，更多内容请您分次提交</div>\
-      <div><button type="submit" class="send2" onclick="main.addSubmitSafe();">回复</button></div></fieldset>\
-    </div>\
-  </div>\';
-		document.getElementById(\'act\').value=\'reply\';
-	}
-    return true;
-';
-		$text_admin_run_check = 'get_list_content_admin';
+        $text_admin_run_css = '<style>.title { display:block !important; }</style>';
 		$text_admin_run_hand = '<div id="manage">
   <div class="body">
     <div class="nav">
@@ -330,7 +210,7 @@ if (isset($_GET['admin_run']) && $_GET['admin_run'] == 1) {
 				$text_admin_run_hand .= ' <label for="p'.$key.'" onclick="main.confirmSubarea(this); htmlbody.document.getElementById(\'area_to\').value=\''.$key.'\';"><span>'.$val.'</span></label> ';
 			}
 		}
-		$text_admin_run_hand .= '</span><span><button type="button" class="send2" onClick="main.addSubmitSafe(); document.getElementById(\'mainform\').submit();">提交</button>  <a href="javascript:void(0);" onclick="document.getElementById(\'manage_area\').style.display=\'none\'; document.getElementById(\'act\').value=\'\';">取消</a></span> </div>
+		$text_admin_run_hand .= '</span><span><button type="button" class="send2" onClick="document.getElementById(\'act\').value=\'area_to\'; main.addSubmitSafe(); document.getElementById(\'mainform\').submit();">提交</button>  <a href="javascript:void(0);" onclick="document.getElementById(\'manage_area\').style.display=\'none\'; document.getElementById(\'act\').value=\'\';">取消</a></span> </div>
   </div></div>';
 
 		$text_admin_exit .= '<label><a href="'.pp(SELF_SCRIPT.preg_replace('/\&*admin_run=1/i', '', '?p='.$p.$pp)).'">退出</a></label>';
@@ -339,16 +219,6 @@ if (isset($_GET['admin_run']) && $_GET['admin_run'] == 1) {
 		$text_admin_run_login = th_admin_login_html('index');
 
 	}
-} else {
-	$text_admin_run_reply = '
-	//var con = window.confirm("管理留言——\n管理员权限！需要导入管理模块");
-	//if (con != 1) {
-    //	return false;
-	//} else {
-		location.href = main.pp("'.SELF_SCRIPT.'?admin_run=1'.($p > 1 ? '&p='.$p.$pp : $pp).'");
-		return false;
-	//}
-    ';
 }
 ?><!DOCTYPE html>
 <html lang="zh">
@@ -374,11 +244,21 @@ main.allChoose = function(o, v1, v2) {
 		else a[i].checked = v2;
 	}
 }
-//回复
+<?php if ($managing): ?>
 main.reply = function(id) {
-<?php echo $text_admin_run_reply; unset($text_admin_run_reply); ?>
-
-}
+    const target = document.getElementById('reply_' + id);
+    const editor = document.getElementById('replydiv');
+    if (editor.parentElement !== target && editor.querySelector('textarea').value && !confirm('切换留言会清空当前回复，继续吗？')) return;
+    if (editor.parentElement !== target) {
+        editor.querySelector('textarea').value = '';
+        document.getElementById('max_words_content').textContent = '';
+    }
+    target.appendChild(editor);
+    editor.hidden = false;
+    editor.querySelector('[name="reply_id"]').value = id;
+    document.getElementById('content').focus();
+};
+<?php endif; ?>
 
 main.pp = function(s) {
 	s = s.replace(/([?&])p=1(?=&|$)/ig, '$1');
@@ -400,8 +280,8 @@ function thDeleteSelected() {
   form.submit();
   return false;
 }
-function thDeleteOne(id) {
-  if (!confirm('确定永久删除这条留言吗？删除后不可恢复。')) return false;
+function thManageOne(action, id) {
+  if (action === 'del' && !confirm('确定永久删除这条留言吗？删除后不可恢复。')) return false;
   var form = document.getElementById('mainform');
   if (!form) return false;
   var boxes = form.querySelectorAll('input[name="id[]"]');
@@ -411,7 +291,7 @@ function thDeleteOne(id) {
     if (boxes[i].checked) found = true;
   }
   if (!found) { alert('没有找到这条留言，请刷新页面再试。'); return false; }
-  document.getElementById('act').value = 'del';
+  document.getElementById('act').value = action;
   main.addSubmitSafe();
   form.submit();
   return false;
@@ -419,7 +299,7 @@ function thDeleteOne(id) {
 </script>
 </head>
 <body class="app-page archive-page">
-<?php echo $text_error; unset($text_error); ?>
+
 <header id="top">
   <div class="body top-inner">
     <a href="./" id="logo"><span class="brand-symbol">T<span>_</span></span><span class="brand-name"><?php echo text_v2_html($web['sitename']); ?></span></a>
@@ -440,8 +320,6 @@ function thDeleteOne(id) {
   </section>
   <?php if (ADMIN_POWER): ?><div class="body management-entry"><a href="index.php?admin_run=1" class="manage-link">留言管理 · 批量操作</a><a href="admin.php" class="manage-link">站点设置</a><a href="update.php" class="manage-link">版本更新</a></div><?php endif; ?>
   <?php
-  $current_order = isset($_GET['order']) && in_array((int)$_GET['order'], array(1, 2), true)
-      ? (int)$_GET['order'] : (int)$web['order'];
   $sort_base_url = SELF_SCRIPT.'?p='.(int)$p.preg_replace('/&order=\d*/i', '', $pp);
   ?>
   <div class="body archive-heading">
@@ -451,8 +329,8 @@ function thDeleteOne(id) {
       <label class="sort-caption" for="archive-order">排序</label>
       <select id="archive-order" aria-label="留言排序方式" data-base-url="<?php echo htmlspecialchars($sort_base_url, ENT_QUOTES, 'UTF-8'); ?>"
           onchange="location.href=main.pp(this.getAttribute('data-base-url')+'&order='+this.value)">
-        <option value="1"<?php echo $current_order !== 2 ? ' selected' : ''; ?>>最新优先</option>
-        <option value="2"<?php echo $current_order === 2 ? ' selected' : ''; ?>>最早优先</option>
+        <option value="1"<?php echo $sort_order !== 2 ? ' selected' : ''; ?>>最新优先</option>
+        <option value="2"<?php echo $sort_order === 2 ? ' selected' : ''; ?>>最早优先</option>
       </select>
     </div>
     <?php endif; ?>
@@ -466,27 +344,19 @@ if (!file_exists('data') || !file_exists('data/index.txt') || !file_exists('data
 	die('查不到数据库文件！</body></html>');
 }
 ?>
-<form action="run.php" method="post" name="mainform" id="mainform" target="lastFrame" onSubmit="return main.postChk();">
+<form action="run.php" method="post" name="mainform" id="mainform" target="lastFrame">
   <input type="hidden" name="act" id="act" value="" />
   <input type="hidden" name="area_to" id="area_to" value="" />
   <input type="hidden" name="delete_token" value="<?php echo text_v2_delete_token(); ?>" />
   <?php
 
 if ($n > 0) {
-    $order = $sort_order;
-    if (($fp2 = @fopen('data/file.php', 'rb'))) {
-        $text .= $text_admin_run_hand;
-        unset($text_admin_run_hand);
-        $thisyear = gmdate("Y", time() + floatval($web["time_pos"]) * 3600);
-        $page_items = array_slice($th_visible_entries, ($p - 1) * $web['pagesize'], $web['pagesize']);
-        foreach ($page_items as $entry) {
-            $text .= get_list($entry['loc'].'|'.$entry['len'], $entry['pos'], $fp2);
-        }
-        fclose($fp2);
-        $text .= get_page_foot($n, $web['pagesize'], $p);
-    } else {
-        $text .= '<div class="body rounded"><div class="texts"><p>数据库读取失败</p></div></div>';
-    }
+    $text .= $text_admin_run_hand;
+    $thisyear = gmdate("Y", time() + floatval($web["time_pos"]) * 3600);
+    $page_items = array_slice($th_visible_entries, ($p - 1) * $web['pagesize'], $web['pagesize']);
+    unset($th_visible_entries);
+    foreach ($page_items as $entry) $text .= get_list($entry);
+    $text .= get_page_foot($n, $web['pagesize'], $p);
 } else {
 	$text .= '
   <div class="body rounded">
@@ -510,6 +380,17 @@ if ($n > 0) {
 echo $text;
 unset($text);
 ?>
+<?php if ($managing): ?>
+  <div id="replydiv" hidden>
+    <input type="hidden" name="reply_id" value="">
+    <fieldset><legend>管理员回复</legend>
+      <textarea id="content" name="content" rows="5" aria-label="管理员回复" required
+        oninput="main.runGetWordCount('content', <?php echo (int)WORD_SIZE; ?>)"></textarea>
+      <span id="max_words_content"></span>
+      <button type="submit" class="send2" onclick="document.getElementById('act').value='reply'">回复</button>
+    </fieldset>
+  </div>
+<?php endif; ?>
 </form>
 </main>
 <div id="foot">

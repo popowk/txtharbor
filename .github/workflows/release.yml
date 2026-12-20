@@ -18,8 +18,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Package checked-in source
-        run: python3 tools/build_release.py
+        run: |
+          python3 tools/build_release.py
+          unzip -tq dist/txtharbor-update.zip
+          test "$(unzip -p dist/txtharbor-update.zip txt/VERSION)" = "$(cat VERSION)"
       - name: Publish release for VERSION (if it does not exist)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -35,4 +40,13 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "TxtHarbor $tag" \
-            --notes "TxtHarbor $tag code update. Back up your site before upgrading. Keep config.php and data/ intact."
+            --notes "更新前请完整备份站点，保留 config.php 和 data/。升级后请刷新已打开的管理页面。" \
+            --generate-notes
+          asset=txtharbor-update.zip
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir "$RUNNER_TEMP"
+          cmp "dist/$asset" "$RUNNER_TEMP/$asset"
+          digest=$(sha256sum "dist/$asset" | cut -d' ' -f1)
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" | jq -e \
+            --arg tag "$tag" --arg digest "sha256:$digest" \
+            '.tag_name == $tag and any(.assets[]; .name == "txtharbor-update.zip" and .state == "uploaded" and .digest == $digest)'
+          echo "Verified $tag $asset sha256:$digest"
