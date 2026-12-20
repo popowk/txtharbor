@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.6.2 */
+/* TxtHarbor-build:1.6.3 */
 /* TxtHarbor GitHub release updater. Keep the original software copyright notices. */
 
 function th_update_defaults() {

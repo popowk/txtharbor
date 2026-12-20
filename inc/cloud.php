@@ -15,6 +15,41 @@ function th_cloud_validate($p, $c) {
     if ($p==='r2' && !preg_match('/^[a-f0-9]{32}$/D',$c['account']??'')) throw new RuntimeException('请填写 32 位 Cloudflare 账户 ID');
     if ($p==='qiniu' && !isset(TH_REGIONS[$c['region']??''])) throw new RuntimeException('请选择七牛存储区域');
 }
+// Single-request S3 SigV4. Only internal, already URL-safe object paths, no query parameters.
+// The secret stays in PHP. cURL transports the signed request without choosing an auth scheme.
+function th_s3_headers($method,$uri,$region,$account,$headers) {
+    $stamp=$headers['x-amz-date'];
+    ksort($headers,SORT_STRING);
+    $names=implode(';',array_keys($headers));
+    $canonical='';
+    $wire=[];
+    foreach ($headers as $name=>$value) {
+        $canonical.=$name.':'.$value."\n";
+        $wire[]=$name.': '.$value;
+    }
+    $request=$method."\n".$uri."\n\n".$canonical."\n".$names."\n".$headers['x-amz-content-sha256'];
+    $day=substr($stamp,0,8);
+    $scope=$day.'/'.$region.'/s3/aws4_request';
+    $toSign="AWS4-HMAC-SHA256\n".$stamp."\n".$scope."\n".hash('sha256',$request);
+    $key='AWS4'.$account['secret'];
+    foreach ([$day,$region,'s3','aws4_request'] as $part) $key=hash_hmac('sha256',$part,$key,true);
+    $wire[]='Authorization: AWS4-HMAC-SHA256 Credential='.$account['key'].'/'.$scope.
+        ', SignedHeaders='.$names.', Signature='.hash_hmac('sha256',$toSign,$key);
+    return $wire;
+}
+function th_s3_error($status,$response) {
+    // Never return raw provider errors, which can contain signed request details.
+    preg_match('~<Code>([A-Za-z0-9]+)</Code>~',$response,$match);
+    $reason=match ($match[1]??'') {
+        'RequestTimeTooSkewed','RequestExpired'=>'服务器时间与云端相差过大，请同步服务器时间',
+        'InvalidAccessKeyId'=>'Access Key ID 无效，请检查对应存储服务的密钥',
+        'SignatureDoesNotMatch'=>'签名不匹配，请核对密钥对、区域和服务器时间',
+        'NoSuchBucket'=>'未找到存储桶，请检查桶名和所属账户',
+        'AccessDenied'=>'访问被拒绝，请确认密钥有该存储桶的对象读写权限',
+        default=>'请核对区域、密钥和权限',
+    };
+    return "云端请求失败（HTTP {$status}），".$reason;
+}
 function th_cloud_http($method,$url,$body=null,$opts=[]) {
     if (!function_exists('curl_init')) throw new RuntimeException('请启用 PHP cURL');
     $ch=curl_init($url);
@@ -28,8 +63,8 @@ function th_cloud_http($method,$url,$body=null,$opts=[]) {
     if ($body!==null) $opts[CURLOPT_POSTFIELDS]=$body;
     if (!curl_setopt_array($ch,$opts) || curl_exec($ch)===false) throw new RuntimeException('云端连接失败，请检查网络、TLS 和 PHP cURL');
     $code=curl_getinfo($ch,CURLINFO_RESPONSE_CODE);
-    if ($method==='DELETE' && $code===404) return '';
-    if ($code<200 || $code>=300) throw new RuntimeException("云端请求失败（HTTP $code），请核对区域、密钥和权限");
+    if ($method==='DELETE' && $code===404 && !str_contains($out,'<Code>NoSuchBucket</Code>')) return '';
+    if ($code<200 || $code>=300) throw new RuntimeException(th_s3_error($code,$out));
     return $out;
 }
 function th_cloud_request($p,$c,$method,$obj,$bytes=null) {
@@ -57,13 +92,13 @@ function th_cloud_request($p,$c,$method,$obj,$bytes=null) {
         return th_cloud_http('GET','https://ik.imagekit.io/'.$c['account'].'/'.$path.'?ik-t='.$expires.'&ik-s='.$signature,
             null,[CURLOPT_HTTPHEADER=>['Accept: image/webp']]);
     }
-    if (!defined('CURLOPT_AWS_SIGV4')) throw new RuntimeException('R2 和七牛需要支持 AWS SigV4 的 PHP cURL（PHP 8.2+、libcurl 7.75+）');
     $region=$p==='r2'?'auto':$c['region'];
     $host=$p==='r2'?$c['account'].'.r2.cloudflarestorage.com':'s3.'.$region.'.qiniucs.com';
-    $headers=['x-amz-content-sha256: '.hash('sha256',$bytes??'')];
-    if ($method==='PUT') $headers[]='Content-Type: image/webp';
-    $data=th_cloud_http($method,'https://'.$host.'/'.$c['bucket'].'/'.$path,$bytes,[
-        CURLOPT_USERPWD=>$c['key'].':'.$c['secret'],CURLOPT_AWS_SIGV4=>'aws:amz:'.$region.':s3',CURLOPT_HTTPHEADER=>$headers]);
+    $uri='/'.$c['bucket'].'/'.$path;
+    $headers=['host'=>$host,'x-amz-date'=>gmdate('Ymd\THis\Z'),'x-amz-content-sha256'=>hash('sha256',$bytes??'')];
+    if ($method==='PUT') $headers['content-type']='image/webp';
+    $data=th_cloud_http($method,'https://'.$host.$uri,$bytes,[
+        CURLOPT_HTTPHEADER=>th_s3_headers($method,$uri,$region,$c,$headers)]);
     return $method==='PUT' ? ['path'=>$path,'size'=>strlen($bytes)] : $data;
 }
 function th_cloud_image($p,$c,$obj) {

@@ -30,8 +30,25 @@ th_access_session();
 $owner=th_photo_owner();
 $s=th_photo_defaults();
 verify_photo(!th_photo_allowed($s),'image upload disabled by default');
-if (!function_exists('imagewebp') || !defined('CURLOPT_AWS_SIGV4')) throw new RuntimeException('GD WebP and PHP cURL with SigV4 required for the photo tests');
+if (!function_exists('imagewebp') || !function_exists('curl_init')) throw new RuntimeException('GD WebP and PHP cURL required for the photo tests');
+verify_photo(!str_contains($src.file_get_contents($base.'/inc/photos.php'),'CURLOPT_AWS_SIGV4'),'no native cURL SigV4 option required');
+// Public AWS S3 test vectors, never real credentials:
+// https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sig-v4-header-based-auth.html
+$example=['key'=>'AKIAIOSFODNN7EXAMPLE','secret'=>'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'];
+$fixed=['x-amz-date'=>'20130524T000000Z','host'=>'examplebucket.s3.amazonaws.com'];
+$get=th_s3_headers('GET','/test.txt','us-east-1',$example,$fixed+['range'=>'bytes=0-9','x-amz-content-sha256'=>hash('sha256','')]);
+verify_photo(str_ends_with(end($get),'Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41'),'AWS S3 published GET signature matches');
+$put=th_s3_headers('PUT','/test%24file.text','us-east-1',$example,$fixed+[
+    'x-amz-content-sha256'=>hash('sha256','Welcome to Amazon S3.'),'date'=>'Fri, 24 May 2013 00:00:00 GMT',
+    'x-amz-storage-class'=>'REDUCED_REDUNDANCY']);
+verify_photo(str_ends_with(end($put),'Signature=98ad721746da40c64f1a55b78f14c238d841ea1380cd77a1b5971af0ece108bd'),'AWS S3 published PUT signature matches');
+$err=th_s3_error(403,'<Error><Code>RequestTimeTooSkewed</Code><Message>sensitive-echo</Message></Error>');
+verify_photo(str_contains($err,'HTTP 403') && str_contains($err,'时间') && !str_contains($err,'sensitive-echo'),'clock errors are actionable without reflecting provider content');
 $keys=['traffic'=>500,'account'=>str_repeat('a',32),'bucket'=>'cloud-photos','region'=>'cn-east-1','key'=>'testaccount','secret'=>'unit-test-only'];
+// Independent Python hmac reference for a path-style R2 thumbnail DELETE.
+$del=th_s3_headers('DELETE','/cloud-photos/txtharbor/'.str_repeat('f',32).'-sm.webp','auto',$keys,[
+    'host'=>$keys['account'].'.r2.cloudflarestorage.com','x-amz-date'=>'20261220T080910Z','x-amz-content-sha256'=>hash('sha256','')]);
+verify_photo(str_ends_with(end($del),'Signature=a9ed2197700291322b9a3f96f025ec6d3fe15ef287a6803eb96a0fa96df539d4'),'R2 thumbnail DELETE signature matches independent reference');
 foreach (TH_CLOUDS as $p=>$label) {
     th_cloud_check($p,$keys);
     verify_photo(count(glob($base.'/fake-bucket/*'))===0,"$p private write, read, delete contract");
