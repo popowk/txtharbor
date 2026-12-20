@@ -300,16 +300,35 @@ async function checkPhotos(browser,errors) {
     }
   }
   await form.locator('[name=mode]').selectOption('admin');
-  for (const [field,val] of Object.entries({account:'a'.repeat(32),bucket:'cloud-photos',key:'dummy-user',secret:'dummy-password'}))
-    await form.locator('[name=r2_'+field+']').fill(val);
-  page.on('response',async r=>{
-    if (r.url().includes('run.php?media=') && r.request().method()==='POST' && !r.ok())
-      console.log('Cloud test response',r.status(),(await r.text()).slice(0,180));
+  assert.equal(await form.locator('[name=r2_bucket]').inputValue(),'txtharbor');
+  await form.locator('[data-r2-paste]').evaluate(el=>{
+    const dt=new DataTransfer();
+    dt.setData('text/plain','Token value\nignored-value\nAccess Key ID\ndummy-user\nSecret Access Key\ndummy-password\nhttps://'+'a'.repeat(32)+'.r2.cloudflarestorage.com');
+    el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));
   });
-  const [probe]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('media=test')),form.locator('[data-cloud=r2] [data-op=test]').click()]);
+  assert.equal(await form.locator('[name=r2_account]').inputValue(),'a'.repeat(32));
+  assert.equal(await form.locator('[name=r2_secret]').inputValue(),'dummy-password');
+  const test=form.locator('[data-op=test]');
+  await page.context().clearCookies();
+  const [expiredSession]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('media=session')),test.click()]);
+  assert.equal(expiredSession.status(),401);
+  await form.locator('[data-login]').waitFor({state:'visible'});
+  assert.equal(await form.locator('[name=r2_secret]').inputValue(),'dummy-password');
+  await page.context().addCookies([{url:baseURL,name:'th_admin_auth',value:token}]);
+  await form.locator('[name=csrf]').evaluate(el=>el.value='outdated');
+  const [probe]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('media=test')),test.click()]);
   assert.equal(probe.status(),200,await probe.text());
+  assert.ok(!probe.request().postData().includes('ignored-value'));
   await page.waitForFunction(()=>document.querySelector('#photo-settings output').textContent.includes('均成功'));
-  await Promise.all([page.waitForNavigation(),form.locator('button[type=submit]').click()]);
+  const submit=form.locator('button[type=submit]');
+  const fail=path.join(root,'fake-bucket/fail-GET');
+  fs.writeFileSync(fail,'');
+  const [err]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('media=verify')),submit.click()]);
+  assert.equal(err.status(),422);
+  assert.ok(!fs.readFileSync(path.join(root,'data/cloud_photos.php'),'utf8').includes('dummy-password'));
+  fs.unlinkSync(fail);
+  await Promise.all([page.waitForNavigation(),submit.click()]);
+  console.log('PASS: R2 paste, expired session recovery, refreshed CSRF and failed verification rollback');
   assert.ok(!(await page.content()).includes('dummy-password'));
   await guest.goto('/write.php');
   assert.equal(await guest.locator('.photo-picker').count(),0);
@@ -382,6 +401,11 @@ async function checkPhotos(browser,errors) {
   await page.locator('.delete-entry-btn').first().click();
   await page.waitForSelector('.archive-empty');
   assert.equal((await guest.request.get('/'+next)).status(),404);
+  const index=JSON.parse(fs.readFileSync(path.join(root,'data/cloud_photos.php'),'utf8').split('\n')[1]);
+  assert.equal(Object.keys(index.trash).length,0);
+  assert.equal(Object.keys(index.files).length,2);
+  assert.ok(Object.values(index.files).every(f=>f.entry===''));
+  assert.equal(fs.readdirSync(path.join(root,'fake-bucket')).length,4);
   console.log('PASS: compact cloud settings, secret masking, private image-only publishing, clipboard, drop, removal, unlock and deletion');
   await guest.context().close();await page.context().close();
 }

@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.6.0 */
+/* TxtHarbor-build:1.6.1 */
 /** Single stable-link view and authorized edit/update entry point. */
 header('Content-Type: text/html; charset=UTF-8');
 header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
@@ -135,7 +135,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                         catch(Throwable $ignore) { error_log('TxtHarbor: could not queue detached photos'); }
                     }
                     fclose($writeLock);
-                    th_photo_background();
+                    th_photo_background(!empty(array_diff(th_photo_ids($current['content']),th_photo_ids($body))));
                     if ($mode==='set' && is_string($newhash) && $newhash!=='') {
                         try { th_share_remember($entry['id'],$new_password,$newhash); }
                         catch(Throwable $e) { error_log('TxtHarbor share session: '.$e->getMessage()); }

@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.6.0 */
+/* TxtHarbor-build:1.6.1 */
 
 /*
 * 程序名称：162100留言本（吧）
@@ -293,7 +293,11 @@ if (!file_exists('data') || !file_exists('data/index.txt') || !file_exists('data
 <form action="run.php" method="post" name="mainform" id="mainform" data-page="<?= (int)$p ?>" target="lastFrame" onsubmit="return main.manage('reply')">
   <input type="hidden" name="act" id="act" value="" />
   <input type="hidden" name="area_to" id="area_to" value="" />
-  <input type="hidden" name="delete_token" value="<?php echo text_v2_delete_token(); ?>" />
+  <?php $due=false;
+  if (ADMIN_POWER && !function_exists('fastcgi_finish_request') && is_file(th_photo_path())) {
+      try { $due=th_photo_due(th_photo_read()); } catch(Throwable $e) { error_log('TxtHarbor: cannot read photo queue'); }
+  } ?>
+  <input type="hidden" name="delete_token" data-photo-sweep="<?= $due?1:0 ?>" value="<?php echo text_v2_delete_token(); ?>" />
   <?php
 
 if ($n > 0) {
