@@ -657,7 +657,7 @@ main.syncArchive = async function(form, options, deleted) {
         try {
             const data = new FormData();
             data.set('csrf',token);
-            for (let i=0;i<10;i++) if (!(await command('sweep',data)).more) break;
+            while ((await command('sweep',data)).more) { /* drain bounded server batches */ }
         } catch (_) { /* The server keeps the retry queue. */ }
     };
     function uploader(box) {
@@ -732,7 +732,7 @@ main.syncArchive = async function(form, options, deleted) {
         function enqueue(files) {
             for (const file of files) {
                 if (!/^image\/(png|jpeg|webp)$/.test(file.type)) {main.notify('仅支持 JPG、PNG 和 WebP',true);continue;}
-                if (file.size>max*1048576) {main.notify('单张图片不能超过 '+max+' MB',true);continue;}
+                if (file.size>max*1048576) {main.notify('单张图片不能超过 '+Number(max.toFixed(2))+' MB',true);continue;}
                 start(file);
             }
         }

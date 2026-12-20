@@ -23,7 +23,9 @@ function th_photo_update($fn) {
     $temp=null;
     try {
         $s=th_photo_read();
+        $before=$s;
         $result=$fn($s);
+        if ($s===$before) return $result;
         $data=TH_META_PREFIX.json_encode($s,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
         $temp=dirname($path).'/photos_'.bin2hex(random_bytes(10)).'.php';
         if (@file_put_contents($temp,$data,LOCK_EX)!==strlen($data) || !@chmod($temp,0600) || !@rename($temp,$path))
@@ -154,7 +156,7 @@ function th_photo_store($p,$variants,$owner,$source=null) {
             $record['objects'][$name]=th_cloud_request($p,$account,'PUT',$object,$bytes);
             if ($source) {
                 $check=th_cloud_image($p,$account,$record['objects'][$name]);
-                if ($p!=='imagekit' && $check!==$bytes) throw new RuntimeException('迁移校验失败');
+                if ($check!==$bytes) throw new RuntimeException('迁移校验失败');
             }
         }
         th_photo_update(function(&$s)use($id,$nonce,$record,$source,$account,$p){
@@ -325,7 +327,9 @@ function th_photo_endpoint($web) {
             th_photo_reply(['ok'=>true,'message'=>'上传、读取和删除均成功']);
         } elseif ($action==='clean' || $action==='sweep') {
             $n=th_photo_collect(2,$action==='clean');
-            th_photo_reply(['ok'=>true,'message'=>"已清理 $n 张图片",'more'=>$n>0 && th_photo_due(th_photo_read())]);
+            $left=th_photo_read();
+            $more=$action==='clean' ? count($left['trash'])>0 : th_photo_due($left);
+            th_photo_reply(['ok'=>true,'message'=>'清理完成','more'=>$n>0 && $more]);
         } elseif ($action==='move') {
             $from=$_POST['from']??'';
             if (!is_string($from) || ($_POST['target']??'')!==$s['provider']) throw new RuntimeException('迁移目标已改变，请刷新页面');
@@ -339,6 +343,16 @@ function th_photo_endpoint($web) {
         th_photo_reply(['ok'=>false,'message'=>$message],422);
     }
 }
+function th_photo_max_bytes($s) {
+    $max=$s['mb']*1048576;
+    if (function_exists('ini_parse_quantity')) {
+        foreach (['upload_max_filesize','post_max_size'] as $option) {
+            $limit=ini_parse_quantity(ini_get($option));
+            if ($limit>0) $max=min($max,max(0,$limit-($option==='post_max_size'?4096:0)));
+        }
+    }
+    return $max;
+}
 function th_photo_editor() {
     try {
         $s=th_photo_read();
@@ -346,10 +360,10 @@ function th_photo_editor() {
         $token=th_access_csrf();
     } catch(Throwable $e) { return; }
     ?>
-    <div class="photo-picker" data-count="<?= (int)$s['count'] ?>" data-mb="<?= (int)$s['mb'] ?>" data-token="<?= text_v2_html($token) ?>">
+    <div class="photo-picker" data-count="<?= (int)$s['count'] ?>" data-mb="<?= th_photo_max_bytes($s)/1048576 ?>" data-token="<?= text_v2_html($token) ?>">
       <input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
       <button type="button" class="tool-button photo-choose"><svg viewBox="0 0 24 24" class="th-icon" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m4 18 5-4 3 2 4-5 5 6"/></svg>添加图片</button>
-      <small>可粘贴或拖入 · 每条 <?= (int)$s['count'] ?> 张 · 单张 <?= (int)$s['mb'] ?> MB</small>
+      <small>可粘贴或拖入 · 每条 <?= (int)$s['count'] ?> 张 · 单张 <?= round(th_photo_max_bytes($s)/1048576,2) ?> MB</small>
       <div class="photo-list" aria-live="polite"></div>
     </div>
     <?php

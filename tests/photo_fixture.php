@@ -18,7 +18,8 @@ function th_cloud_http($method,$url,$body=null,$opts=[]) {
         if ($method==='GET') {
             parse_str(parse_url($url,PHP_URL_QUERY),$q);
             if ($host!=='ik.imagekit.io'||empty($q['ik-s'])||$q['ik-t']<=time()) throw new RuntimeException('Missing signature');
-            $id=md5(substr($path,strpos($path,'/',1)));
+            if (!str_contains($path,'/tr:orig-true/')) throw new RuntimeException('Expected original WebP');
+            $id=md5(str_replace('/tr:orig-true/','/',substr($path,strpos($path,'/',1))));
         } else $id=basename($path);
     } else {
         if (!str_ends_with($host,'.r2.cloudflarestorage.com') && !str_ends_with($host,'.qiniucs.com')) throw new RuntimeException('Unknown host');
@@ -30,5 +31,6 @@ function th_cloud_http($method,$url,$body=null,$opts=[]) {
     if ($method==='PUT') { file_put_contents($f,$body);return ''; }
     if ($method==='DELETE') { if (is_file($f)) unlink($f);return ''; }
     if (!is_file($f)) throw new RuntimeException('Object missing');
-    return file_get_contents($f);
+    $result=file_get_contents($f);
+    return $ik && is_file($folder.'/alter-imagekit') ? $result.'changed' : $result;
 }

@@ -49,6 +49,8 @@ function th_cloud_request($p,$c,$method,$obj,$bytes=null) {
             if (empty($obj['fileId'])) throw new RuntimeException('缺少 ImageKit 文件 ID');
             return th_cloud_http('DELETE','https://api.imagekit.io/v1/files/'.rawurlencode($obj['fileId']),null,$auth);
         }
+        // Ask ImageKit to return the exact WebP bytes stored, including for migration.
+        $path='tr:orig-true/'.$path;
         $expires=time()+120;
         $signature=hash_hmac('sha1',$path.$expires,$c['secret']);
         return th_cloud_http('GET','https://ik.imagekit.io/'.$c['account'].'/'.$path.'?ik-t='.$expires.'&ik-s='.$signature,
@@ -76,7 +78,7 @@ function th_cloud_check($p,$c) {
     $obj=th_cloud_request($p,$c,'PUT',['path'=>'txtharbor/'.bin2hex(random_bytes(16)).'.webp'],$data);
     try {
         $read=th_cloud_image($p,$c,$obj);
-        if ($p!=='imagekit' && $read!==$data) throw new RuntimeException('图片回读校验失败');
+        if ($read!==$data) throw new RuntimeException('图片回读校验失败');
     } finally {
         th_cloud_request($p,$c,'DELETE',$obj);
     }

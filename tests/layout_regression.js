@@ -321,6 +321,16 @@ async function checkPhotos(browser,errors) {
   await input.setInputFiles({...file,buffer:Buffer.from('invalid file')});
   await page.waitForSelector('.photo-retry:visible');
   await page.locator('.photo-remove').click();
+  let failNext=true;
+  await page.route('**/run.php?media=upload',route=>{
+    if (failNext) {failNext=false;return route.abort('failed');}
+    return route.continue();
+  });
+  await input.setInputFiles(file);
+  await page.locator('.photo-retry:visible').click();
+  await page.waitForSelector('.photo-row .photo-remove:enabled');
+  assert.ok((await page.locator('#content').inputValue()).includes('(th:'));
+  await page.locator('.photo-remove').click();
   await input.setInputFiles([file,file]);
   await page.waitForFunction(()=>document.querySelectorAll('.photo-row:not(.failed) .photo-remove:enabled').length===2);
   await page.locator('.photo-remove').last().click();
@@ -350,6 +360,15 @@ async function checkPhotos(browser,errors) {
   await guest.locator('.photo-open').first().click();
   await guest.waitForFunction(()=>document.querySelector('dialog img')?.naturalWidth>0);
   await guest.keyboard.press('Escape');
+  const metaPath=path.join(root,'data/entry_meta.php');
+  const metaText=fs.readFileSync(metaPath,'utf8');
+  const expired=JSON.parse(metaText.slice(metaText.indexOf('\n')+1));
+  expired.entries[reply.share_url.split('=')[1]].expires_at=1;
+  fs.writeFileSync(metaPath,'<?php exit; ?>\n'+JSON.stringify(expired));
+  assert.equal((await guest.request.get('/'+image)).status(),404);
+  assert.equal((await page.request.get('/'+image)).status(),200);
+  fs.writeFileSync(metaPath,metaText);
+  console.log('PASS: upload retry and expiry revoke direct guest access but retain admin access');
   await page.goto('/'+reply.share_url+'&edit=1');
   assert.equal(await page.locator('.photo-remove').count(),3);
   await page.locator('.photo-remove').first().click();
