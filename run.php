@@ -820,7 +820,8 @@ function file_size($file) {
 }
 
 ';
-	if (file_put_contents('config.php', $text)) {
+	if (file_put_contents('config.php', $text, LOCK_EX) === strlen($text)) {
+        if (function_exists('opcache_invalidate')) @opcache_invalidate(__DIR__.'/config.php', true);
 		die('<script> main.addSubmitSafe_(\'ok\', \'配置成功！\', \'htmlbody.location.reload();\'); </script>
 		<a href="./">配置成功！</a></body></html>');
 	} else {

@@ -8,7 +8,14 @@ const root = path.join(process.env.RUNNER_TEMP, 'site/txt');
 const baseURL = 'http://127.0.0.1:8765';
 const brand = '云笺 & 手记';
 const seed = (file, value) => fs.writeFileSync(path.join(root, file), value, {flag:'wx'});
-seed('config.php', fs.readFileSync('config.example.php','utf8').replace("'TxtHarbor'", "'云笺 &amp; 手记'"));
+const configText = fs.readFileSync('config.example.php','utf8').replace("'TxtHarbor'", "'云笺 &amp; 手记'");
+seed('config.php', configText.replace("0 => '留言',", "0 => '留言', 1 => '工作',"));
+// Keep the one-category composer fixture independent of PHP's opcode cache.
+fs.mkdirSync(path.join(root,'single'));
+for (const file of ['write.php','inc','VERSION']) {
+  fs.cpSync(path.join(root,file),path.join(root,'single',file),{recursive:true});
+}
+seed('single/config.php',configText);
 let body = '<?php die(); ?>', index = '';
 for (const [subject,content] of [
   ['十二月的阅读清单','《小王子》、海边的卡夫卡，还有一本关于航海的书。'],
@@ -30,9 +37,6 @@ seed('data/admin_sessions.php','<?php exit; ?>\n'+JSON.stringify({[digest(token)
 
 // Use a fresh copy of the fixture after the read-only layout checks.
 async function checkManagement(browser, errors) {
-  const config = path.join(root, 'config.php');
-  fs.writeFileSync(config, fs.readFileSync(config, 'utf8')
-    .replace("0 => '留言',", "0 => '留言', 1 => '工作',"));
   const page = await browser.newPage({baseURL,viewport:{width:390,height:820}});
   page.setDefaultTimeout(5000);
   page.on('pageerror',e=>errors.push(e.message));
@@ -89,6 +93,7 @@ async function checkManagement(browser, errors) {
   await cards.first().getByText('回复',{exact:true}).click();
   await page.locator('#replydiv textarea').fill('测试回复 <b>原文</b>');
   await batch('更改分类').click();
+  assert.deepEqual(await page.locator('#manage_area label span').allTextContents(),['留言','工作']);
   await page.locator('#manage_area').getByText('工作',{exact:true}).click();
   await submit(page.locator('#manage_area button'));
   assert.equal(await cards.last().locator('.area').innerText(),'工作');
@@ -171,6 +176,8 @@ async function run() {
       assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
       assert.equal(await page.locator('.open-entry').count(),0);
       await visit('/write.php','新建留言');
+      assert.equal(await page.locator('[name="posttype"]:checked').inputValue(), '0');
+      await visit('/single/write.php','新建留言');
       assert.equal(await page.locator('[name="posttype"]').inputValue(), '0');
       await visit('/admin.php','管理员登录');
       assert.equal(await page.locator('[name="login_from"]').inputValue(),'admin');
