@@ -229,11 +229,16 @@ function filter_badwords($text) {
 
 // Retry per handle. Never proceed on an unlocked stream.
 function f_lock($fp) {
-    for ($attempt = 0; $attempt < 3; ++$attempt) {
+    // Short contention should not stall a request for two seconds.
+    $deadline = microtime(true) + 4;
+    $pause = 10000;
+    while (true) {
         if (flock($fp, LOCK_EX | LOCK_NB)) return true;
-        if ($attempt < 2) sleep(2);
+        $remaining = (int)(($deadline - microtime(true)) * 1000000);
+        if ($remaining <= 0) return false;
+        usleep(min($pause, $remaining));
+        $pause = min($pause * 2, 200000);
     }
-    return false;
 }
 
 //定位写文件
@@ -583,8 +588,11 @@ elseif (in_array($_POST['act'], array('chk','area_to','del','reply'), true)) :
         if ($th_json_post && (!is_array($ids) || (string)count($ids) !== ($_POST['selection_count'] ?? '')))
             management_finish(false, '选择的留言数量不一致，操作已取消。', 422);
         $selected = th_selected_entries($ids);
+    } catch (InvalidArgumentException | OutOfBoundsException $error) {
+        management_finish(false, '留言列表有变化，本次操作已取消，请重新选择。', 409, '操作已取消');
     } catch (Throwable $error) {
-        management_finish(false, '请刷新列表并重新选择留言', 409, '操作已取消');
+        error_log('TxtHarbor management read failed: '.$error->getMessage());
+        management_finish(false, '无法读取留言，请检查索引和扩展信息文件。', 503);
     }
 
     if ($action === 'reply') {

@@ -58,13 +58,19 @@ async function checkManagement(browser, errors) {
     return result;
   };
   const manageURL = '/index.php?admin_run=1&order=1';
-  let posts = 0, accept = false, navigations = 0;
+  let posts = 0, accept = false, navigations = 0, loseResponse = false;
   page.on('dialog',dialog=>accept ? dialog.accept() : dialog.dismiss());
   page.on('framenavigated',frame=>{if(frame===page.mainFrame()) navigations++;});
   await page.route('**/run.php', async route=>{
     const request = route.request();
     if (request.resourceType()!=='fetch') return route.abort();
     posts++;
+    if (loseResponse) {
+      loseResponse = false;
+      const committed = await route.fetch();
+      assert.equal(committed.status(),200);
+      return route.abort('failed');
+    }
     return route.continue();
   });
   await page.goto('/');
@@ -135,9 +141,23 @@ async function checkManagement(browser, errors) {
   await submit(batch('删除'),409);
   assert.equal(await cards.count(),9);
   assert.equal(fs.statSync(path.join(root,'data/index.txt')).size,135);
+  const originalPosts = posts;
+  loseResponse = true;
+  await single().click();
+  await page.waitForFunction(()=>document.querySelector('.archive-total').textContent==='8');
+  assert.equal(await cards.count(),8);
+  assert.equal(posts,originalPosts+1);
+  assert.match(await page.locator('#text-toast').innerText(),/重新读取列表/);
+  const request = await page.request.post('/run.php',{form:{
+    act:'del',ajax:'1',selection_count:'2','id[]':await checkbox().inputValue(),
+    delete_token:await form.locator('[name=delete_token]').inputValue()
+  }});
+  assert.equal(request.status(),422);
+  assert.equal(fs.statSync(path.join(root,'data/index.txt')).size,120);
+  console.log('PASS: recover missing acknowledgement by reading once, reject truncated batch');
   await batch('全选').click();
   const deleted = await submit(batch('删除'));
-  assert.equal(deleted.ids.length,9);
+  assert.equal(deleted.ids.length,8);
   assert.equal(await total.innerText(),'0');
   assert.equal(await page.locator('.archive-empty').count(),1);
   console.log('PASS: approval, last-page fallback, stale selection conflict and multi-delete');

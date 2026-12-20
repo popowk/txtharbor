@@ -418,13 +418,14 @@ main = {
         } catch(e) { this.notify('复制失败，请手动选中文本复制', true); }
     },
 
-    notify: function(text, error) {
+    notify: function(text, error, persistent) {
         var n = document.getElementById('text-toast');
         if (!n) { n = document.createElement('div'); n.id = 'text-toast'; n.setAttribute('role','status'); document.body.appendChild(n); }
         n.setAttribute('aria-live', error ? 'assertive' : 'polite');
         n.textContent = text;
         n.className = error ? 'error show' : 'show';
         if (this.toastTimer) clearTimeout(this.toastTimer);
+        if (persistent) return;
         this.toastTimer = setTimeout(function(){ n.className = ''; }, error ? 6500 : 2500);
     },
 
@@ -483,10 +484,10 @@ main.sendManagement = async function(form, data, chosen) {
     var controller = window.AbortController ? new AbortController() : null;
     var timeout = setTimeout(function() { if (controller) controller.abort(); }, 20000);
     var pending = form.querySelectorAll('button:enabled, input[type="checkbox"]:enabled, textarea:enabled');
-    var confirmed = false;
+    var confirmed = false, received = false;
     form.setAttribute('aria-busy','true');
     pending.forEach(function(el) { el.disabled = true; });
-    main.notify(action === 'del' ? '正在删除…' : '正在保存…');
+    main.notify(action === 'del' ? '正在删除…' : '正在保存…', false, true);
     try {
         var options = {credentials:'same-origin',cache:'no-store',redirect:'error'};
         if (controller) options.signal = controller.signal;
@@ -494,12 +495,13 @@ main.sendManagement = async function(form, data, chosen) {
             method:'POST', body:data, headers:{Accept:'application/json'}
         }));
         var result = await response.json();
-        if (!result || result.ok !== true || !response.ok) {
+        if (result && result.ok === false) {
+            received = true;
             main.notify(result && result.message || '操作未确认，请核对列表', true);
             if (response.status === 409 || (result && result.refresh)) await main.syncArchive(form, options);
             return;
         }
-        if (result.act !== action || !Array.isArray(result.ids) || result.ids.length !== ids.size ||
+        if (!response.ok || !result || result.ok !== true || result.act !== action || !Array.isArray(result.ids) || result.ids.length !== ids.size ||
             !result.ids.every(function(value) { return ids.has(value); }) || new Set(result.ids).size !== ids.size) {
             throw new Error('Unexpected management result');
         }
@@ -521,8 +523,20 @@ main.sendManagement = async function(form, data, chosen) {
             badge.setAttribute('aria-label','共 ' + count + ' 条');
             if (count && !form.querySelector('.archive-pager')) return;
         }
-        await main.syncArchive(form, options);
+        await main.syncArchive(form, options, action === 'del' ? ids : null);
     } catch (_) {
+        // A lost acknowledgement does not imply a failed write. Only read back.
+        if (!confirmed && !received && window.AbortController) {
+            clearTimeout(timeout);
+            controller = new AbortController();
+            options.signal = controller.signal;
+            timeout = setTimeout(function() { controller.abort(); }, 5000);
+            try {
+                await main.syncArchive(form, options);
+                main.notify('未收到回执，已重新读取列表，请核对结果', true);
+                return;
+            } catch (_) { /* Leave cards and drafts intact if offline. */ }
+        }
         main.notify(confirmed ? '操作已保存，列表同步失败，请刷新查看' : '未能确认结果，请刷新核对，避免重复提交', true);
     } finally {
         clearTimeout(timeout);
@@ -533,7 +547,7 @@ main.sendManagement = async function(form, data, chosen) {
 
 // Refill paginated lists, clamp an empty last page, and reuse server rendering
 // for approval, replies and category changes without navigating the whole page.
-main.syncArchive = async function(form, options) {
+main.syncArchive = async function(form, options, deleted) {
     var url = new URL(window.location.href);
     url.searchParams.delete('focus');
     url.searchParams.delete('focus_id');
@@ -544,6 +558,9 @@ main.syncArchive = async function(form, options) {
     var fresh = doc.querySelector('main #mainform[data-page]');
     if (!fresh || !doc.querySelector('.admin-nav') || !fresh.querySelector('.message-card, .archive-empty'))
         throw new Error('Missing archive');
+    if (deleted && Array.from(fresh.querySelectorAll('.message-meta input')).some(function(box) {
+        return deleted.has(box.value);
+    })) throw new Error('Stale archive response');
     var checked = new Set(Array.from(form.querySelectorAll('.message-meta input:checked'), function(box) { return box.value; }));
     fresh.querySelectorAll('.message-meta input').forEach(function(box) { box.checked = checked.has(box.value); });
     var editor = form.querySelector('#replydiv:not([hidden])');
