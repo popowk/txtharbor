@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.5.8 */
+/* TxtHarbor-build:1.5.9 */
 
 /*
 * 程序名称：162100留言本（吧）
@@ -21,61 +21,22 @@ header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0')
 header('Pragma: no-cache');
 header('Expires: 0');
 
-$text_admin_run_login = 
-$text_admin_run_logout = '';
-
-$th_current_admin = th_admin_authorized();
-if ($th_current_admin) {
-	$text_admin_run_logout = '<a href="run.php?act=logout">退出管理员</a> ';
-} else {
-	$text_admin_run_login = th_admin_login_html('admin');
+if (!th_admin_authorized()) {
+    th_admin_login_page($web, 'admin');
+    exit;
 }
-
 ?><!DOCTYPE html>
-<html lang="zh">
+<html lang="zh-CN">
 <head>
-<meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1.0,user-scalable=no,shrink-to-fit=no" />
-<meta name="applicable-device"content="pc,mobile" />
-<title><?php echo $web['sitename']; ?> - 管理</title>
-<script src="inc/theme.js?v=<?php echo rawurlencode(trim((string)@file_get_contents(__DIR__.'/VERSION'))); ?>&amp;t=<?php echo @filemtime('inc/theme.js'); ?>"></script>
-<link id="css" href="inc/style.css?<?php echo filemtime('inc/style.css'); ?>" rel="stylesheet" type="text/css">
-<link href="inc/modern.css?<?php echo filemtime('inc/modern.css'); ?>" rel="stylesheet" type="text/css">
-<link rel="stylesheet" href="inc/theme.css?v=<?php echo rawurlencode(trim((string)@file_get_contents(__DIR__.'/VERSION'))); ?>&amp;t=<?php echo @filemtime('inc/theme.css'); ?>">
-<style type="text/css">
-<!--
-table#set {
-}
-table#set td {
-	padding-top:5px;
-	padding-bottom:5px;
-}
-table#set td.right {
-	text-align:right;
-	/*white-space:nowrap;*/
-}
--->
-</style>
-<script language="javascript" type="text/javascript" src="inc/main.js?v=<?php echo rawurlencode(trim((string)@file_get_contents(__DIR__.'/VERSION'))); ?>&amp;t=<?php echo filemtime('inc/main.js'); ?>"></script>
+<?php $pageTitle = '站点设置'; th_page_head($web, $pageTitle); ?>
+<meta name="robots" content="noindex,nofollow">
 </head>
 <body class="app-page admin-page">
-<header id="top">
-  <div class="body top-inner"><a href="./" id="logo"><span class="brand-symbol">T<span>_</span></span><span class="brand-name"><?php echo htmlspecialchars($web['sitename'], ENT_QUOTES, 'UTF-8'); ?></span></a><nav class="site-nav"><a href="./">浏览内容</a><a href="write.php">新建留言</a><?php if ($th_current_admin): ?><a href="index.php?admin_run=1">留言管理</a><a href="admin.php" class="active">管理设置</a><a href="update.php">版本更新</a><?php echo $text_admin_run_logout; unset($text_admin_run_logout); ?><?php else: ?><a href="admin.php" class="active">管理员登录</a><?php endif; ?></nav><div class="theme-control">
-      <button type="button" class="theme-toggle" id="theme-toggle" aria-label="点击切换主题" title="点击切换主题"><span class="theme-icon" aria-hidden="true">◐</span><span id="theme-label">自动</span></button><button type="button" class="theme-menu-toggle" id="theme-menu-toggle" aria-label="选择主题模式" aria-haspopup="true" aria-expanded="false" aria-controls="theme-menu" title="选择自动、浅色或深色模式"><span class="theme-chevron" aria-hidden="true">⌄</span></button>
-      <div class="theme-menu" id="theme-menu" role="group" aria-label="显示主题" hidden>
-        <button type="button" data-theme-choice="auto">◐ <span>自动</span></button>
-        <button type="button" data-theme-choice="light">☀ <span>浅色</span></button>
-        <button type="button" data-theme-choice="dark">☾ <span>深色</span></button>
-      </div>
-    </div></div>
-  <iframe id="lastFrame" name="lastFrame" title="操作结果" frameborder="0" style="display:none;"></iframe>
-</header>
-<main class="page-main">
-  <section class="intro body"><h1>站点设置</h1></section>
 
-<?php echo $text_admin_run_login; unset($text_admin_run_login); ?>
-<?php if ($th_current_admin): ?><div class="body admin-quicklinks"><a href="index.php?admin_run=1"><strong>留言管理</strong><span>删除、审核和回复</span></a><a href="update.php"><strong>版本更新</strong><span>检查版本与代理设置</span></a></div><?php endif; ?>
-<?php if ($th_current_admin): ?>
+<?php th_page_header($web, 'settings', true); ?>
+<main class="page-main">
+  <section class="intro body"><h1><?= $pageTitle ?></h1></section>
+
 <form name="mainform" id="mainform" action="run.php" method="post" enctype="multipart/form-data" target="lastFrame">
   <div class="body rounded admin-settings-card">
     <div class="texts">
@@ -109,7 +70,7 @@ table#set td.right {
           <td width="150" class="right">站点名称：</td>
           <td>
             <label>
-              <input type="text" name="sitename" value="<?php echo $web['sitename']; ?>" size="20" maxlength="" />
+              <input type="text" name="sitename" value="<?= text_v2_html(th_site_label($web)) ?>" size="20" maxlength="" />
             </label>
           </td>
         </tr>
@@ -385,10 +346,9 @@ main.removeKw = function(obj) {
     </div>
   </div>
 </form>
-<?php endif; ?>
 </main>
 <div id="foot">
-  <div class="body">Copyright &copy; <?php echo gmdate("Y", time() + floatval($web["time_pos"]) * 3600); ?> <b><?php echo $web['sitename']; ?></b> All Rights Reserved</div>
+  <div class="body">© <?php echo gmdate("Y", time() + floatval($web["time_pos"]) * 3600); ?> <?= text_v2_html(th_site_label($web)) ?></div>
   <noscript>
   <div class="warning">您的浏览器不支持javascript，部分功能无法使用！</div>
   </noscript>

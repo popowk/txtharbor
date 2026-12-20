@@ -86,4 +86,81 @@ function text_v2_delete_token() {
     $cookie = isset($_COOKIE['th_admin_auth']) ? (string)$_COOKIE['th_admin_auth'] : '';
     return hash_hmac('sha256', 'delete-message-v1', $cookie.'|'.(string)@file_get_contents('data/admin_key.php'));
 }
-?>
+
+/** Shared page chrome stays in the allowlist of older online updaters. */
+function th_site_label($web) {
+    $name = trim((string)($web['sitename'] ?? ''));
+    // Older settings forms stored HTML entities. Decode once, then escape on output.
+    return $name === '' ? 'TxtHarbor' : html_entity_decode($name, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+}
+function th_icon($name) {
+    static $paths = [
+        'boat'=>'M3 16h18l-3 4H6l-3-4Zm8-13v10H4L11 3Zm3 2 6 8h-6V5Z',
+        'list'=>'M4 5h16v14H4z M8 10h8M8 14h5',
+        'new'=>'M12 5v14M5 12h14',
+        'user'=>'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM5 20a7 6 0 0 1 14 0',
+        'down'=>'m6 9 6 6 6-6',
+        'pin'=>'m9 4 11 0-3 3v5l2 3H5l3-3V7L5 4h4ZM12 15v6',
+        'clear'=>'M6 6l12 12M6 18 18 6',
+        'copy'=>'M9 9h11v12H9zM5 15H3V3h11v2',
+        'share'=>'M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2m3 4a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2',
+        'arrow'=>'M5 12h14m-6-6 6 6-6 6',
+        'clock'=>'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7v5l3 2',
+    ];
+    return '<svg class="th-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'.$paths[$name].'"/></svg>';
+}
+function th_page_head($web, $title) {
+    $version = rawurlencode(trim((string)@file_get_contents(dirname(__DIR__).'/VERSION')));
+    $asset = static function($file) use ($version) {
+        return 'inc/'.$file.'?v='.$version.'&amp;t='.(int)@filemtime(__DIR__.'/'.$file);
+    };
+    ?>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title><?= text_v2_html(th_site_label($web)) ?> · <?= text_v2_html($title) ?></title>
+<script src="<?= $asset('theme.js') ?>"></script>
+<?php foreach (['style.css','modern.css','entries.css','theme.css'] as $file): ?>
+<link rel="stylesheet" href="<?= $asset($file) ?>">
+<?php endforeach; ?>
+<script src="<?= $asset('main.js') ?>"></script>
+<?php
+}
+function th_page_header($web, $section, $admin = false) {
+    $label = text_v2_html(th_site_label($web));
+    $adminPages = ['manage'=>['index.php?admin_run=1','留言管理'], 'settings'=>['admin.php','站点设置'], 'update'=>['update.php','版本更新']];
+    ?>
+<header id="top">
+  <div class="body top-inner">
+    <a href="./" id="logo" title="<?= $label ?>"><span class="brand-symbol"><?= th_icon('boat') ?></span><span class="brand-name"><?= $label ?></span></a>
+    <?php if ($section !== 'maintenance'): ?>
+    <nav class="site-nav" aria-label="主要导航">
+      <a href="./"<?= $section==='list'?' aria-current="page"':'' ?>><?= th_icon('list') ?><span>留言列表</span></a>
+      <a href="write.php" class="nav-new"<?= $section==='write'?' aria-current="page"':'' ?>><?= th_icon('new') ?>新建留言</a>
+      <?php if ($admin): ?>
+      <details class="admin-nav">
+        <summary aria-label="管理菜单"<?= isset($adminPages[$section])?' class="active"':'' ?>><?= th_icon('user') ?><span>管理</span><?= th_icon('down') ?></summary>
+        <div class="admin-links">
+        <?php foreach ($adminPages as $key=>[$url,$caption]): ?>
+          <a href="<?= $url ?>"<?= $section===$key?' aria-current="page"':'' ?>><?= $caption ?></a>
+        <?php endforeach; ?>
+          <a href="run.php?act=logout">退出登录</a>
+        </div>
+      </details>
+      <?php endif; ?>
+    </nav>
+    <?php endif; ?>
+    <div class="theme-control">
+      <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换明暗主题"><span class="theme-icon" aria-hidden="true">◐</span><span id="theme-label">自动</span></button>
+      <button type="button" class="theme-menu-toggle" id="theme-menu-toggle" aria-label="选择主题" aria-expanded="false" aria-controls="theme-menu"><?= th_icon('down') ?></button>
+      <div class="theme-menu" id="theme-menu" role="group" aria-label="显示主题" hidden>
+        <button type="button" data-theme-choice="auto">跟随系统</button>
+        <button type="button" data-theme-choice="light">浅色</button>
+        <button type="button" data-theme-choice="dark">深色</button>
+      </div>
+    </div>
+  </div>
+</header>
+<iframe id="lastFrame" name="lastFrame" title="操作结果" hidden></iframe>
+<?php
+}

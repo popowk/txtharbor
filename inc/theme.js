@@ -61,6 +61,7 @@
     var toggle = document.getElementById('theme-toggle');
     var arrow = document.getElementById('theme-menu-toggle');
     var menu = document.getElementById('theme-menu');
+    var admin = document.querySelector('.admin-nav');
     if (toggle) toggle.addEventListener('click', cycle);
     if (arrow) arrow.addEventListener('click', toggleMenu);
     if (menu) menu.addEventListener('click', function (event) {
@@ -73,10 +74,19 @@
     });
     document.addEventListener('click', function (event) {
       var target = event.target;
+      if (admin && !admin.contains(target)) admin.open = false;
       if (!target || typeof target.closest !== 'function' || !target.closest('.theme-control')) closeMenu();
     });
     document.addEventListener('keydown', function (event) {
-      if (event.key === 'Escape') closeMenu();
+      if (event.key !== 'Escape') return;
+      if (admin && admin.open) {
+        admin.open = false;
+        admin.querySelector('summary').focus();
+      }
+      if (menu && !menu.hidden) {
+        closeMenu();
+        if (arrow) arrow.focus();
+      }
     });
   }
   // Apply before first paint; do not wait for the body to finish loading.

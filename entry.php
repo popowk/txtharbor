@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.5.8 */
+/* TxtHarbor-build:1.5.9 */
 /** Single stable-link view and authorized edit/update entry point. */
 header('Content-Type: text/html; charset=UTF-8');
 header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
@@ -153,10 +153,12 @@ $is_edit=ADMIN_POWER && isset($_GET['edit']);
 $csrf=th_access_csrf();
 $update_active=isset($_GET['saved'])&&!empty($_GET['saved']);
 ?><!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>留言详情 · <?php echo text_v2_html($web['sitename']); ?></title>
-<script src="inc/theme.js?<?php echo @filemtime('inc/theme.js'); ?>"></script><link rel="stylesheet" href="inc/style.css?<?php echo @filemtime('inc/style.css'); ?>"><link rel="stylesheet" href="inc/modern.css?<?php echo @filemtime('inc/modern.css'); ?>"><link rel="stylesheet" href="inc/theme.css?<?php echo @filemtime('inc/theme.css'); ?>"><link rel="stylesheet" href="inc/entries.css?<?php echo @filemtime('inc/entries.css'); ?>"><script src="inc/main.js?<?php echo @filemtime('inc/main.js'); ?>"></script></head>
-<body class="app-page archive-page"><header id="top"><div class="body top-inner"><a id="logo" href="./"><span class="brand-symbol">T<span>_</span></span><span class="brand-name"><?php echo text_v2_html($web['sitename']); ?></span></a><nav class="site-nav"><a href="./">浏览内容</a><a href="write.php">发布留言</a><?php if(ADMIN_POWER): ?><a href="run.php?act=logout">退出管理员</a><?php endif; ?></nav><div class="theme-control"><button type="button" class="theme-toggle" id="theme-toggle"><span class="theme-icon">◐</span><span id="theme-label">自动</span></button><button type="button" class="theme-menu-toggle" id="theme-menu-toggle" aria-expanded="false">⌄</button><div class="theme-menu" id="theme-menu" hidden><button type="button" data-theme-choice="auto">自动</button><button type="button" data-theme-choice="light">浅色</button><button type="button" data-theme-choice="dark">深色</button></div></div></div></header>
-<main class="page-main"><section class="intro body"><h1><?php echo $is_edit?'编辑留言':'留言详情'; ?></h1></section>
+<html lang="zh-CN"><head>
+<?php $pageTitle = $is_edit ? '编辑留言' : '留言详情'; th_page_head($web, $pageTitle); ?>
+</head>
+<body class="app-page archive-page">
+<?php th_page_header($web, $is_edit ? 'manage' : 'list', ADMIN_POWER); ?>
+<main class="page-main"><section class="intro body"><h1><?= $pageTitle ?></h1></section>
 <?php if($error!==''): ?><div class="body entry-alert"><?php echo text_v2_html($error); ?></div><?php elseif($update_active): ?><div class="body entry-success">修改已保存</div><?php endif; ?>
 <?php if($is_edit): ?>
 <form method="post" class="body rounded entry-settings" action="entry.php?id=<?php echo $entry['id']; ?>&amp;edit=1" accept-charset="UTF-8" onsubmit="return main.saveEntrySettings(event,this);">
@@ -179,12 +181,12 @@ $update_active=isset($_GET['saved'])&&!empty($_GET['saved']);
 <label>新密码<div class="password-tools"><input id="entry-new-password" name="new_password" type="password" autocomplete="new-password" minlength="4" class="modern-input" placeholder="至少 4 位，推荐更长密码"><button type="button" class="tool-button" onclick="main.generateAccessPassword('entry-new-password',this)">随机生成</button></div></label>
 <div class="editor-footer"><a href="entry.php?id=<?php echo $entry['id']; ?>">取消</a><button class="send2 primary-button" type="submit">保存修改</button></div></form>
 <?php else: ?>
-<article class="body rounded message-card entry-detail"><div class="texts"><div class="entry-topline"><span><?php echo date('Y-m-d H:i',$entry['created_at']); ?><?php echo $entry['pinned']?' · 📌 已置顶':''; ?><?php echo th_entry_expired($entry)?' · 已过期':''; ?></span><span><a href="./">返回列表</a><?php if(ADMIN_POWER): ?>　<a href="entry.php?id=<?php echo $entry['id']; ?>&amp;edit=1">编辑与设置</a><?php endif; ?></span></div>
-<?php if (ADMIN_POWER): ?><form method="post" action="entry.php?id=<?php echo $entry['id']; ?>" class="entry-pin-form"><input type="hidden" name="action" value="toggle_pin"><input type="hidden" name="csrf" value="<?php echo text_v2_html($csrf); ?>"><button type="submit" class="entry-action"><?php echo $entry['pinned'] ? '取消置顶' : '📌 一键置顶'; ?></button></form><?php endif; ?>
+<article class="body rounded message-card entry-detail"><div class="texts"><div class="entry-topline"><span><?php echo date('Y-m-d H:i',$entry['created_at']); ?><?php echo $entry['pinned']?' · 已置顶':''; ?><?php echo th_entry_expired($entry)?' · 已过期':''; ?></span><span><a href="./">返回列表</a><?php if(ADMIN_POWER): ?>　<a href="entry.php?id=<?php echo $entry['id']; ?>&amp;edit=1">编辑与设置</a><?php endif; ?></span></div>
+<?php if (ADMIN_POWER): ?><form method="post" action="entry.php?id=<?php echo $entry['id']; ?>" class="entry-pin-form"><input type="hidden" name="action" value="toggle_pin"><input type="hidden" name="csrf" value="<?php echo text_v2_html($csrf); ?>"><button type="submit" class="entry-action"><?php echo $entry['pinned'] ? '取消置顶' : th_icon('pin').'置顶'; ?></button></form><?php endif; ?>
 <?php if($locked): ?>
 <section class="entry-locked" aria-labelledby="entry-locked-title">
   <div class="entry-lock-mark" aria-hidden="true">🔒</div>
-  <h2 id="entry-locked-title">这条留言已加密保护</h2>
+  <h2 id="entry-locked-title">这条留言需要密码</h2>
   <p class="entry-lock-intro">输入访问密码后可查看正文、复制 Markdown 原文。</p>
   <form class="entry-unlock-form" method="post" action="entry.php?id=<?php echo $entry['id']; ?>">
     <input type="hidden" name="action" value="unlock"><input type="hidden" name="csrf" value="<?php echo text_v2_html($csrf); ?>">
@@ -195,7 +197,7 @@ $update_active=isset($_GET['saved'])&&!empty($_GET['saved']);
   </form>
 </section>
 <?php elseif($entry['pending']&&!ADMIN_POWER): ?><p>内容审核中</p>
-<?php else: ?><div class="text"><?php echo th_entry_body_html($entry,ADMIN_POWER); ?></div><?php if($entry['reply'] !== ''): ?><div class="ad_reply"><strong>管理员回复</strong><div class="entry-raw"><?php echo text_v2_html($entry['reply']); ?></div></div><?php endif; ?><div class="entry-actions"><?php echo th_entry_controls($entry,ADMIN_POWER); ?></div><?php endif; ?>
+<?php else: ?><div class="text"><?php echo th_entry_body_html($entry,ADMIN_POWER); ?></div><?php if($entry['reply'] !== ''): ?><div class="ad_reply"><strong>管理员回复</strong><div class="entry-raw"><?php echo text_v2_html($entry['reply']); ?></div></div><?php endif; ?><div class="entry-buttons"><?php echo th_entry_controls($entry,ADMIN_POWER,true); ?></div><?php endif; ?>
 </div></article><?php endif; ?>
 </main>
 <script>
