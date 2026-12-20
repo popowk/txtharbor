@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.5.11 */
+/* TxtHarbor-build:1.6.0 */
 
 /*
 * 程序名称：162100留言本（吧）
@@ -25,342 +25,138 @@ if (!th_admin_authorized()) {
     th_admin_login_page($web, 'admin');
     exit;
 }
+require_once __DIR__.'/inc/entries.php';
+try { $photos=th_photo_read(); }
+catch(Throwable $e) { $photos=null; }
+$health=th_runtime_health();
+function th_choice($title,$field,$selected,$values) {
+    echo '<label>'.text_v2_html($title).'<select name="'.$field.'">';
+    foreach ($values as $value=>$label) echo '<option value="'.text_v2_html((string)$value).'"'.((string)$selected===(string)$value?' selected':'').'>'.text_v2_html($label).'</option>';
+    echo '</select></label>';
+}
+function th_num($title,$field,$val,$min,$max) {
+    echo '<label>'.$title.'<input type="number" name="'.$field.'" value="'.(int)$val.'" min="'.$min.'" max="'.$max.'" required></label>';
+}
+function th_secret($name,$key,$label,$account) {
+    echo '<label>'.$label.'<input name="'.$name.'_'.$key.'" type="password" autocomplete="new-password" placeholder="'.(empty($account[$key])?'尚未填写':'已保存，留空不变').'"></label>';
+}
+$token=text_v2_delete_token();
+$zone=[];
+foreach (array_unique(array_merge(range(-12,14),[-9.5,-3.5,3.5,4.5,5.5,5.75,6.5,8.75,9.5,10.5,12.75,$web['time_pos']])) as $offset)
+    $zone[(string)$offset]=sprintf('UTC %s%02d:%02d',$offset<0?'-':'+',(int)abs($offset),round(abs($offset)*60)%60).($offset==8?' 北京':'');
+ksort($zone,SORT_NUMERIC);
 ?><!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<?php $pageTitle = '站点设置'; th_page_head($web, $pageTitle); ?>
+<html lang="zh-CN"><head>
+<?php $pageTitle='站点设置'; th_page_head($web,$pageTitle); ?>
 <meta name="robots" content="noindex,nofollow">
 </head>
 <body class="app-page admin-page">
-
-<?php th_page_header($web, 'settings', true); ?>
+<?php th_page_header($web,'settings',true); ?>
 <main class="page-main">
-  <section class="intro body"><h1><?= $pageTitle ?></h1></section>
-
-<form name="mainform" id="mainform" action="run.php" method="post" enctype="multipart/form-data" target="lastFrame">
-  <div class="body rounded admin-settings-card">
-    <div class="texts">
-      <input type="hidden" name="delete_token" value="<?php echo text_v2_delete_token(); ?>" />
-      <input type="hidden" name="act" id="act" value="set" />
-      <table width="100%" border="0" cellspacing="0" cellpadding="0" id="set">
-        <tr>
-          <td width="150" class="right">程序版本：</td>
-          <td>TxtHarbor v<?php echo htmlspecialchars(th_update_version(), ENT_QUOTES, 'UTF-8'); ?> · <?php $health = th_runtime_health(); echo $health['ok'] ? '运行文件正常' : '<strong style="color:#ff9da9">文件版本不一致，请修复更新</strong>'; ?> · <a href="update.php">更新中心 / 文件修复</a></td>
-        </tr>
-        <tr>
-          <td width="150" class="right">网站状态：</td>
-          <td>
-            <label>
-              <input type="radio" class="radio" name="site_close" value="1"<?php echo $web['site_close'] === 1 ? ' checked="checked"' : ''; ?> />
-              关闭 </label>
-            <label>
-              <input type="radio" class="radio" name="site_close" value="0"<?php echo $web['site_close'] !== 1 ? ' checked="checked"' : ''; ?> />
-              开启 </label>
-          </td>
-        </tr>
-        <tr>
-          <td width="150" class="right">管理密码：</td>
-          <td>
-            <label>
-              <input type="password" name="password" value="" size="20" autocomplete="new-password" placeholder="留空则不修改管理密码" />
-              <span style="color:#999999;">（留空默认原密码，否则更新原密码）</span></label>
-          </td>
-        </tr>
-        <tr>
-          <td width="150" class="right">站点名称：</td>
-          <td>
-            <label>
-              <input type="text" name="sitename" value="<?= text_v2_html(th_site_label($web)) ?>" size="20" maxlength="" />
-            </label>
-          </td>
-        </tr>
-        <tr>
-          <td width="150" class="right">站点口号：</td>
-          <td>
-            <label>
-              <input type="text" name="sitefirm" value="<?php echo $web['sitefirm']; ?>" size="20" maxlength="" />
-              <span style="color:#999999;">（显示在logo旁）</span></label>
-          </td>
-        </tr>
-        <tr>
-          <td width="150" class="right">网站logo：</td>
-          <td style="position:relative;">
-            <label>
-              <input id="uploadlogo" name="uploadlogo" type="file" onChange="
-      main.addSubmitSafe();
-      document.getElementById('mainform').target='lastFrame';
-      document.getElementById('mainform').act.value='up';
-      document.getElementById('mainform').submit();
-      document.getElementById('mainform').act.value='set';
-      this.value='';
-" style="width:100px; height:24px; position:absolute; z-index:99; overflow:hidden; background-color:#FFFFFF; filter:progid:DXImageTransform.Microsoft.Alpha(opacity=0); -moz-opacity:0; -khtml-opacity:0; opacity:0; cursor:pointer;" />
-              <a href="javascript:void(0)">上载Logo</a></label>
-          </td>
-        </tr>
-        <tr>
-          <td width="150" class="right">时区调整：</td>
-          <td>
-            <label>
-            <select name="time_pos" id="time_pos" style=" max-width:200px; ">
-              <option value="-12">(GMT-12.00)国际日期变更线西</option>
-              <option value="-11">(GMT-11.00)中途岛，萨摩亚群岛</option>
-              <option value="-10">(GMT-10.00)夏威夷</option>
-              <option value="-9">(GMT-9.00)阿拉斯加</option>
-              <option value="-8">(GMT-8.00)太平洋时间（美国和加拿大）；蒂华纳</option>
-              <option value="-7">(GMT-7.00)奇瓦瓦，拉巴斯，马扎特兰</option>
-              <option value="-7">(GMT-7.00)山地时间（美国和加拿大）</option>
-              <option value="-7">(GMT-7.00)亚利桑那</option>
-              <option value="-6">(GMT-6.00)瓜达拉哈拉，墨西哥城，蒙特雷</option>
-              <option value="-6">(GMT-6.00)萨斯喀彻温</option>
-              <option value="-6">(GMT-6.00)中部时间（美国和加拿大）</option>
-              <option value="-6">(GMT-6.00)中美洲</option>
-              <option value="-5">(GMT-5.00)波哥大，利马，基多</option>
-              <option value="-5">(GMT-5.00)东部时间（美国和加拿大）</option>
-              <option value="-5">(GMT-5.00)印第安那州（东部）</option>
-              <option value="-4">(GMT-4.00)大西洋时间（加拿大）</option>
-              <option value="-4">(GMT-4.00)加拉加斯，拉巴斯</option>
-              <option value="-4">(GMT-4.00)圣地亚哥</option>
-              <option value="-3">(GMT-3.00)纽芬兰</option>
-              <option value="-3">(GMT-3.00)巴西利亚</option>
-              <option value="-3">(GMT-3.00)布宜诺斯艾利斯，乔治敦</option>
-              <option value="-3">(GMT-3.00)格陵兰</option>
-              <option value="-2">(GMT-2.00)中大西洋</option>
-              <option value="-1">(GMT-1.00)佛得角群岛</option>
-              <option value="-1">(GMT-1.00)亚速尔群岛</option>
-              <option value="0">(GMT)格林威治标准时间，都柏林，爱丁堡，伦敦，里斯本</option>
-              <option value="0">(GMT)卡萨布兰卡，蒙罗维亚</option>
-              <option value="1">(GMT+1.00)阿姆斯特丹，柏林，伯尔尼，罗马，斯德哥尔摩，维也纳</option>
-              <option value="1">(GMT+1.00)贝尔格莱德，布拉迪斯拉发，布达佩斯，卢布尔雅那，布拉格</option>
-              <option value="1">(GMT+1.00)布鲁塞尔，哥本哈根，马德里，巴黎</option>
-              <option value="1">(GMT+1.00)萨拉热窝，斯科普里，华沙，萨格勒布</option>
-              <option value="1">(GMT+1.00)中非西部</option>
-              <option value="2">(GMT+2.00)布加勒斯特</option>
-              <option value="2">(GMT+2.00)哈拉雷，比勒陀利亚</option>
-              <option value="2">(GMT+2.00)赫尔辛基，基辅，里加，索非亚，塔林，维尔纽斯</option>
-              <option value="2">(GMT+2.00)开罗</option>
-              <option value="2">(GMT+2.00)雅典，贝鲁特，伊斯坦布尔，明斯克</option>
-              <option value="2">(GMT+2.00)耶路撒冷</option>
-              <option value="3">(GMT+3.00)巴格达</option>
-              <option value="3">(GMT+3.00)科威特，利雅得</option>
-              <option value="3">(GMT+3.00)莫斯科，圣彼得堡，伏尔加格勒</option>
-              <option value="3">(GMT+3.00)内罗毕</option>
-              <option value="3">(GMT+3.00)德黑兰</option>
-              <option value="4">(GMT+4.00)阿布扎比，马斯喀特</option>
-              <option value="4">(GMT+4.00)巴库，第比利斯，埃里温</option>
-              <option value="4">(GMT+4.30)喀布尔</option>
-              <option value="5">(GMT+5.00)叶卡捷琳堡</option>
-              <option value="5">(GMT+5.00)伊斯兰堡，卡拉奇，塔什干</option>
-              <option value="5">(GMT+5.30)马德拉斯，加尔各答，孟买，新德里</option>
-              <option value="5">(GMT+5.45)加德满都</option>
-              <option value="6">(GMT+6.00)阿拉木图，新西伯利亚</option>
-              <option value="6">(GMT+6.00)阿斯塔纳，达卡</option>
-              <option value="6">(GMT+6.00)斯里哈亚华登尼普拉</option>
-              <option value="6">(GMT+6.30)仰光</option>
-              <option value="7">(GMT+7.00)克拉斯诺亚尔斯克</option>
-              <option value="7">(GMT+7.00)曼谷，河内，雅加达</option>
-              <option value="8">(GMT+8.00)北京，重庆，香港特别行政区，乌鲁木齐，台北</option>
-              <option value="8">(GMT+8.00)吉隆坡，新加坡</option>
-              <option value="8">(GMT+8.00)珀斯</option>
-              <option value="8">(GMT+8.00)伊尔库茨克，乌兰巴图</option>
-              <option value="9">(GMT+9.00)大坂，东京，札幌</option>
-              <option value="9">(GMT+9.00)汉城</option>
-              <option value="9">(GMT+9.00)雅库茨克</option>
-              <option value="9">(GMT+9.30)阿德莱德</option>
-              <option value="9">(GMT+9.30)达尔文</option>
-              <option value="10">(GMT+10.00)布里斯班</option>
-              <option value="10">(GMT+10.00)符拉迪沃斯托克（海参崴）</option>
-              <option value="1">(GMT+10.00)关岛，莫尔兹比港</option>
-              <option value="10">(GMT+10.00)霍巴特</option>
-              <option value="10">(GMT+10.00)堪塔拉，墨尔本，悉尼</option>
-              <option value="11">(GMT+11.00)马加丹，索罗门群岛，新喀里多尼亚</option>
-              <option value="12">(GMT+12.00)奥克兰，惠灵顿</option>
-              <option value="12">(GMT+12.00)斐济，堪察加半岛，马绍尔群岛</option>
-              <option value="13">(GMT+13.00)努库阿洛法</option>
-            </select>
-            <br />
-            <table border="0" cellspacing="0" cellpadding="0">
-              <tr>
-                <td>这是服务器时区时间：<?php echo $here_date = date('Y/m/d H:i:s'); ?><br />
-                  这是所在地时区时间：<?php echo $beijing_date = gmdate('Y/m/d H:i:s', time() + (floatval($web['time_pos']) * 3600)); ?></td>
-                <td>&nbsp;</td>
-                <td><font color="red">
-                  <?php if ($here_date != $beijing_date){ echo '二者时间差别为'.((strtotime($here_date) - strtotime($beijing_date)) / 3600).'小时，可根据此进行调整'; } else { echo '二者相同'; } ?>
-                </font></td>
-              </tr>
-            </table>
-            </label>
-            <script type="text/javascript">
-<!--
-document.getElementById('time_pos').value='<?php echo $web['time_pos']; ?>';
--->
-  </script>
-          </td>
-        </tr>
-        <tr>
-          <td width="150" class="right">每页页码：</td>
-          <td>
-            <label>
-              <input type="text" name="pagesize" value="<?php echo $web['pagesize']; ?>" size="8" maxlength="3" />
-            </label>
-          </td>
-        </tr>
-        <tr>
-          <td width="150" class="right">排序方式：</td>
-          <td>
-            <label>
-              <input type="radio" class="radio" name="order" value="2"<?php echo $web['order'] === 2 ? ' checked="checked"' : ''; ?> />
-              正序 </label>
-            <label>
-              <input type="radio" class="radio" name="order" value="1"<?php echo $web['order'] === 1 ? ' checked="checked"' : ''; ?> />
-              倒序 </label>
-          </td>
-        </tr>
-        <script type="text/javascript">
-<!--
-//添加链接
-main.addKw = function() {
-	var par = document.getElementById('add_keyword');
-	var allArea = document.getElementsByName('subarea[]');
-	if (allArea.length >= 10) {
-		alert('目前留言分类最多限量10个。想增加分类建设请等待以后版本');
-		return;
-	}
-	var newDiv = document.createElement('SPAN');
-	newDiv.innerHTML = '<input name="subarea[]" type="text" size="8" />  <a href="javascript:void(0)" onclick="main.removeKw(this);return false;" title="删除">╳</a> ';
-	newDiv.style.paddingBottom = '10px';
-	par.insertBefore(newDiv, null);
-}
-//删除栏目
-main.removeKw = function(obj) {
-	var tar = obj.parentNode;
-	var par = tar.parentNode;
-	//if(confirm('确定删除此频道吗？！')){
-	par.removeChild(tar);
-	//}
-}
-
--->
-</script>
-        <tr>
-          <td width="150" class="right">留言分类：</td>
-          <td>
-            <label><span id="add_keyword">
-              <?php
-	if (count($web['subarea']) > 0) {
-		foreach ($web['subarea'] as $key => $val) {
-			echo '
-			 <span style="white-space:nowrap;"><input name="subarea[]" type="text" size="8" value="'.$val.'" />  <a href="javascript:void(0)" onclick="main.removeKw(this);return false;" title="删除">╳</a></span>';
-		}
-	} else {
-	    echo '当前设置为没有分类';
-	}
-?>
-              </span> <a href="javascript:void(0)" onClick="main.addKw();">增加分类</a></label>
-          </td>
-        </tr>
-        <tr>
-          <td width="150" class="right">留言主题？</td>
-          <td>
-            <label>
-              <input type="radio" class="radio" name="subj_open" value=""<?php echo $web['subj_open'] !== 10 && $web['subj_open'] !== 11 ? ' checked="checked"' : ''; ?> />
-              不用 </label>
-            <label>
-              <input type="radio" class="radio" name="subj_open" value="10"<?php echo $web['subj_open'] === 10 ? ' checked="checked"' : ''; ?> />
-              需要，但可以空着不填写</label>
-              <label><input type="radio" class="radio" name="subj_open" value="11"<?php echo $web['subj_open'] === 11 ? ' checked="checked"' : ''; ?> />
-              需要，必填</label>
-          </td>
-        </tr>
-        <tr>
-          <td width="150" class="right">内容限制：</td>
-          <td><label>输入不少于
-              <input name="min_size" type="text" size="4" value="<?php echo defined('MIN_SIZE') && is_numeric(MIN_SIZE) && MIN_SIZE > 0 ? MIN_SIZE : 7; ?>" />
-              字符</label>
-			  <label>主题若填写不多于
-              <input name="subj_size" type="text" size="4" value="<?php echo SUBJ_SIZE; ?>" />
-              字符</label>
-            <label>内容不多于
-              <input name="word_size" type="text" size="4" value="<?php echo WORD_SIZE; ?>" readonly="readonly" disabled="disabled" />
-              字符</label>
-          </td>
-        </tr>
-        <tr>
-          <td width="150" class="right">文高限制：</td>
-          <td>
-            <label>文本区域限
-              <input name="maxheight_size" type="text" size="4" value="<?php echo abs(MAXHEIGHT_SIZE) > 0 ? abs(MAXHEIGHT_SIZE) : 0; ?>" />
-              px高度，超出高度文本内容折叠，显示“此文较长滑动阅读” <span style="color:#999999;">（0为不限制）</span></label>
-          </td>
-        </tr>
-        <tr>
-          <td width="150" class="right">贴数限制：</td>
-          <td>
-            <label>每IP日限发
-              <input name="day_size" type="text" size="4" value="<?php echo abs(DAY_SIZE) > 0 ? abs(DAY_SIZE) : 0; ?>" />
-              条 <span style="color:#999999;">（0为不限制/管理员不限）</span></label>
-          </td>
-        </tr>
-        <tr>
-          <td width="150" class="right">留言审核：</td>
-          <td>
-            <label>
-              <input type="radio" class="radio" name="review" value="0"<?php echo $web['review'] !== 1 ? ' checked="checked"' : ''; ?> />
-              关闭 </label>
-            <label>
-              <input type="radio" class="radio" name="review" value="1"<?php echo $web['review'] === 1 ? ' checked="checked"' : ''; ?> />
-              开启<span style="color:#999999;">（管理员不限）</span> </label>
-          </td>
-        </tr>
-        <tr>
-          <td width="150" class="right">验证码：</td>
-          <td>
-            <label>
-              <input type="radio" class="radio" name="imcode_close" value="1"<?php echo $web['imcode_close'] === 1 ? ' checked="checked"' : ''; ?> />
-              关闭 </label>
-            <label>
-              <input type="radio" class="radio" name="imcode_close" value="0"<?php echo $web['imcode_close'] !== 1 ? ' checked="checked"' : ''; ?> />
-              开启<span style="color:#999999;">（管理员不限）</span> </label>
-          </td>
-        </tr>
-        <tr>
-          <td width="150" class="right">留言IP：</td>
-          <td>
-            <label>
-              <input type="radio" class="radio" name="ip_open" value="0"<?php echo $web['ip_open'] !== 10 && $web['ip_open'] !== 11 ? ' checked="checked"' : ''; ?> />
-              关闭 </label>
-            <label>
-              <input type="radio" class="radio" name="ip_open" id="ip_open_1" value="1"<?php echo $web['ip_open'] === 10 || $web['ip_open'] === 11? ' checked="checked"' : ''; ?> />
-              开启
-              <span style="color:#999999;">（<input type="checkbox" class="checkbox" name="ip_show" value="1"<?php echo $web['ip_open']==11?' checked="checked"':''; ?> onClick="document.getElementById('ip_open_1').checked=true;" />
-              前台显示，结尾以*替换/管理员不限）</span> </label>
-          </td>
-        </tr>
-        <tr>
-          <td width="150" class="right">&nbsp;</td>
-          <td style="padding-top:5px;">
-            <!--button type="submit" onClick="if(confirm('确定提交吗？！')){main.addSubmitSafe();return true;}else{return false;}" class="send2">提交</button-->
-            <button type="submit" class="send2">提交</button>
-          </td>
-        </tr>
-      </table>
-    </div>
-  </div>
-</form>
-</main>
-<div id="foot">
-  <div class="body">© <?php echo gmdate("Y", time() + floatval($web["time_pos"]) * 3600); ?> <?= text_v2_html(th_site_label($web)) ?></div>
-  <noscript>
-  <div class="warning">您的浏览器不支持javascript，部分功能无法使用！</div>
-  </noscript>
-</div>
-<script language="javascript" type="text/javascript">
-<!--
-
+<section class="intro body"><h1>站点设置</h1><a class="settings-version" href="update.php">v<?= text_v2_html(th_update_version()) ?> · <?= $health['ok']?'检查更新':'修复文件' ?> ↗</a></section>
+<section class="body settings-shell">
+<nav class="settings-tabs" aria-label="设置分组">
+<button type="button" data-panel="site">常规</button>
+<button type="button" data-panel="images">图片存储</button>
+</nav>
+<form class="prefs" id="mainform" name="mainform" data-section="site" action="run.php" method="post" target="lastFrame">
+<input type="hidden" name="act" value="set">
+<input type="hidden" name="delete_token" value="<?= $token ?>">
+<div class="prefs-grid">
+<label>站点名称<input name="sitename" value="<?= text_v2_html(th_site_label($web)) ?>" required></label>
+<label>站点口号<input name="sitefirm" value="<?= text_v2_html(html_entity_decode($web['sitefirm']??'',ENT_QUOTES,'UTF-8')) ?>"></label>
+<?php th_choice('站点状态','site_close',$web['site_close'],['开放','维护中']); ?>
+<label>管理密码<input name="password" type="password" autocomplete="new-password" placeholder="留空不修改"></label>
 <?php
-if (isset($text_js)) echo $text_js;
+th_choice('时区','time_pos',$web['time_pos'],$zone);
+th_choice('留言排序','order',$web['order'],[1=>'最新优先',2=>'最早优先']);
+th_num('每页条数','pagesize',$web['pagesize'],1,999);
+th_choice('留言标题','subj_open',$web['subj_open']??0,[0=>'隐藏',10=>'选填',11=>'必填']);
 ?>
-
--->
-</script>
-</body>
-</html>
+</div>
+<div class="pref-group">
+<div class="pref-row"><strong>留言分类</strong><button type="button" id="add-category">＋ 添加</button></div>
+<div id="categories">
+<?php foreach ($web['subarea'] as $val): ?>
+<span><input aria-label="分类名" name="subarea[]" maxlength="30" value="<?= text_v2_html(html_entity_decode($val,ENT_QUOTES,'UTF-8')) ?>"><button type="button" aria-label="删除分类">×</button></span>
+<?php endforeach; ?>
+</div></div>
+<details class="pref-group"><summary>发布限制与隐私</summary>
+<div class="prefs-grid">
+<?php
+th_num('最少字数','min_size',MIN_SIZE,1,9999);
+th_num('标题字数上限','subj_size',SUBJ_SIZE,1,100);
+th_num('折叠高度（px）','maxheight_size',MAXHEIGHT_SIZE,0,2000);
+th_num('每 IP 每日留言数','day_size',DAY_SIZE,0,99999);
+th_choice('访客留言审核','review',$web['review'],['关闭','开启']);
+th_choice('访客验证码','imcode_close',$web['imcode_close'],['开启','关闭']);
+th_choice('留言 IP','ip_open',$web['ip_open']?1:0,['不记录','记录']);
+th_choice('访客可见 IP','ip_show',$web['ip_open']==11?1:0,['隐藏','脱敏显示']);
+?>
+</div><small>折叠高度和每日留言数填 0 表示不限。正文上限 <?= (int)WORD_SIZE ?> 字。</small>
+</details>
+<div class="pref-footer"><button type="submit" class="primary-button">保存常规设置</button></div>
+</form>
+<?php if (!$photos): ?>
+<div class="prefs" data-section="images" hidden>图片索引不可用，请检查 data/cloud_photos.php 并从备份恢复。</div>
+<?php else: $p=$photos['provider']; ?>
+<form id="photo-settings" class="prefs" data-section="images" data-provider="<?= $p ?>" data-sweep="<?= th_photo_due($photos)?1:0 ?>" hidden>
+<input type="hidden" name="csrf" value="<?= $token ?>">
+<div class="prefs-grid">
+<?php
+th_choice('上传权限','mode',$photos['mode'],['off'=>'关闭上传','admin'=>'仅管理员','all'=>'管理员与访客']);
+th_choice('默认存储','provider',$p,TH_CLOUDS);
+?>
+</div>
+<?php foreach (TH_CLOUDS as $name=>$label):
+    $account=$photos['accounts'][$name]??[];
+    $stats=th_photo_stats($photos,$name);
+    $limit=$photos['limits'][$name];
+    $used=$stats['bytes']/1000000;
+    $pc=min(100,100*$used/$limit);
+?>
+<section class="provider-box pref-group" data-cloud="<?= $name ?>" <?= $name===$p?'':'hidden' ?>>
+<div class="pref-row"><strong><?= $label ?></strong><small><?= $stats['count'] ?> 张 · <?= number_format($used,2) ?> / <?= $limit ?> MB</small></div>
+<progress aria-label="已用容量" value="<?= $pc ?>" max="100"></progress>
+<small class="<?= $pc>=80?'capacity-alert':'' ?>"><?= $pc>=80?'容量提醒 · ':'' ?>本站剩余 <?= number_format(max(0,$limit-$used),2) ?> MB · 暂存 <?= $stats['temp'] ?> 张 · 待清理 <?= $stats['waiting'] ?> 张</small>
+<div class="prefs-grid">
+<?php if ($name==='qiniu'): th_choice('存储区域','qiniu_region',$account['region']??'cn-east-1',TH_REGIONS);
+else: ?>
+<label><?= $name==='r2'?'Cloudflare 账户 ID':'ImageKit ID' ?><input name="<?= $name ?>_account" value="<?= text_v2_html($account['account']??'') ?>" placeholder="<?= $name==='r2'?'32 位账户 ID':'仅填 ID，不含域名' ?>"></label>
+<?php endif; ?>
+<?php if ($name!=='imagekit'): ?>
+<label>私有空间名称<input name="<?= $name ?>_bucket" value="<?= text_v2_html($account['bucket']??'') ?>" placeholder="Bucket"></label>
+<?php th_secret($name,'key','Access Key ID',$account); endif;
+th_secret($name,'secret',$name==='imagekit'?'Private Key':'Secret Access Key',$account);
+th_num('本站容量上限（MB）',$name.'_limit',$limit,1,10000000);
+?>
+</div>
+<div class="pref-row"><small><?= $name==='imagekit'?'使用私有文件，请保留默认访问端点。':'请使用私有桶，关闭匿名访问。' ?></small><button type="button" data-op="test">测试读写</button></div>
+</section>
+<?php endforeach; ?>
+<details class="pref-group"><summary>压缩与上传限制</summary><div class="prefs-grid">
+<?php
+th_num('单张上限（MB）','mb',$photos['mb'],1,10);
+th_num('每条最多（张）','count',$photos['count'],1,20);
+th_num('每 IP 每天（张）','daily',$photos['daily'],1,9999);
+th_num('草稿保留（小时）','hours',$photos['hours'],1,168);
+th_num('WebP 质量（50–95）','quality',$photos['quality'],50,95);
+?>
+</div><small>JPG、PNG、静态 WebP · 长边最多 2048 px · PHP 上传上限 <?= text_v2_html(ini_get('upload_max_filesize')) ?>，请求上限 <?= text_v2_html(ini_get('post_max_size')) ?>。</small></details>
+<details class="pref-group"><summary>清理与迁移</summary>
+<small>统计仅含本站上传的图片和缩略图，实际计费以云端为准。切换默认存储不会搬动旧图。</small>
+<?php foreach ($photos['accounts'] as $key=>$unused):
+    $stat=th_photo_stats($photos,$key); ?>
+<div class="pref-row"><span><?= TH_CLOUDS[$key] ?> · <?= $stat['count'] ?> 张 · 待清理 <?= $stat['waiting'] ?></span>
+<?php if ($p!==$key && isset($photos['accounts'][$p]) && $stat['count']>$stat['temp']): ?>
+<button type="button" data-op="move" data-from="<?= $key ?>">迁移至 <?= TH_CLOUDS[$p] ?></button>
+<?php endif; ?></div>
+<?php endforeach; ?>
+<button type="button" data-op="clean">清理过期草稿与待删除图片</button>
+</details>
+<div class="pref-footer"><output role="status" aria-live="polite"></output><button type="submit" class="primary-button">保存图片设置</button></div>
+</form>
+<?php endif; ?>
+</section></main>
+<footer id="foot"><div class="body">© <?= gmdate('Y') ?> <?= text_v2_html(th_site_label($web)) ?></div></footer>
+</body></html>

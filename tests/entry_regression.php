@@ -3,7 +3,7 @@
 $base=sys_get_temp_dir().'/th-entries-test-'.bin2hex(random_bytes(4));
 @mkdir($base.'/inc',0700,true);@mkdir($base.'/data',0700,true);@mkdir($base.'/__temp__',0700,true);
 $project=dirname(__DIR__);
-foreach(array('content.php','entries.php','markdown.php','entry_view.php') as $p)
+foreach(array('content.php','entries.php','photos.php','cloud.php','markdown.php','entry_view.php') as $p)
     copy($project.'/inc/'.$p,$base.'/inc/'.$p);
 register_shutdown_function(function()use($base){
     $walk=function($path)use(&$walk){if(is_dir($path)){foreach(scandir($path)as $name){if($name==='.'||$name==='..')continue;$walk($path.'/'.$name);}@rmdir($path);}else @unlink($path);};$walk($base);

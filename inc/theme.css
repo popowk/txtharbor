@@ -1,4 +1,4 @@
-/* TxtHarbor-build:1.5.11 */
+/* TxtHarbor-build:1.6.0 */
 /* Light + dark visual system for TxtHarbor. Loaded after the existing layout stylesheet. */
 :root[data-theme="dark"] { color-scheme: dark; }
 :root[data-theme="light"] {
@@ -311,3 +311,50 @@
 .archive-page #mainform[aria-busy="true"] #manage {pointer-events:none; opacity:.6}
 .archive-page #mainform[aria-busy="true"] button:disabled {cursor:wait; opacity:.6}
 .archive-page #text-toast {max-width:calc(100vw - 24px); width:max-content; overflow-wrap:anywhere; pointer-events:none}
+
+/* Compact settings, consistent in both themes. */
+.app-page .settings-shell {border:1px solid var(--line-strong);border-radius:15px;background:var(--panel);overflow:hidden}
+.admin-page .intro {display:flex;align-items:center;flex-wrap:wrap}
+.admin-page .intro .settings-version {margin-left:auto;font-size:12px;color:var(--muted)}
+.settings-shell [hidden],.photo-picker [hidden] {display:none!important}
+.settings-tabs,.pref-row,.pref-footer,.photo-picker,.photo-list,.photo-row,#categories,#categories span {display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.settings-tabs {padding:0 20px;gap:24px;border-bottom:1px solid var(--line)}
+.app-page .settings-tabs button {background:none;border:0;border-bottom:2px solid transparent;padding:13px 2px 11px;color:var(--muted);font-size:14px;font-weight:600}
+.app-page .settings-tabs button[aria-pressed=true] {color:var(--cyan-bright);border-color:currentColor}
+.prefs {margin:0;padding:18px 22px;font-size:13px;line-height:1.55;color:var(--ink)}
+.prefs-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 22px}
+.prefs-grid label {display:flex;flex-direction:column;gap:4px;color:var(--muted);font-size:12px;min-width:0}
+.app-page .prefs :is(input:not([type=hidden]),select) {box-sizing:border-box;width:100%;height:35px;min-width:0;max-width:100%;background:var(--panel-2);border:1px solid var(--line-strong);border-radius:8px;padding:6px 9px;color:var(--ink);font:inherit;font-size:13px}
+.app-page .prefs :is(input,select):focus {outline:2px solid var(--cyan);outline-offset:1px}
+.pref-group,.pref-footer {border-top:1px solid var(--line);padding-top:13px;margin-top:15px}
+.pref-group summary {font-weight:600;cursor:pointer}
+.pref-group .prefs-grid,.pref-group[open]>small,.pref-group .pref-row:not(:first-child),#categories:not(:empty) {margin-top:10px}
+.prefs small,.photo-picker small {font-size:12px;color:var(--muted);display:block}
+.prefs .capacity-alert,.photo-row.failed span {color:#e26161}
+.prefs progress {display:block;width:100%;height:7px;accent-color:var(--cyan);margin:8px 0}
+.pref-row {justify-content:space-between;gap:6px}
+.pref-footer {justify-content:flex-end}
+.pref-footer output {margin-right:auto;overflow-wrap:anywhere}
+.app-page .prefs button:not(.primary-button),.app-page .photo-row button {background:none;border:none;color:var(--cyan-bright);font-size:13px;padding:4px;cursor:pointer}
+.app-page .prefs button:hover:not(.primary-button) {text-decoration:underline}
+.app-page .prefs .primary-button {min-height:36px;padding:8px 18px;font-size:13px;border-radius:9px;color:white;background:#08756d;border:0}
+#categories span {gap:0;flex-wrap:nowrap;max-width:100%}
+.app-page .prefs #categories input {width:110px}
+.app-page .prefs #categories button,.app-page .photo-remove {font-size:19px;line-height:1;padding:7px}
+.app-page .prefs :disabled {opacity:.63;cursor:wait}
+.photo-picker {margin:10px 0;gap:6px 12px;min-width:0}
+.photo-picker.over {outline:2px dashed var(--cyan);outline-offset:6px}
+.photo-list {flex-basis:100%;gap:7px;min-width:0}
+.photo-list:empty {display:none}
+.photo-row {gap:6px;border:1px solid var(--line);border-radius:10px;padding:5px 7px 5px 5px;background:var(--panel-2);max-width:100%;font-size:12px;color:var(--muted)}
+.photo-row img {width:42px;height:42px;border-radius:6px;object-fit:cover}
+.photo-row span {overflow-wrap:anywhere}
+.app-page .photo-open {display:inline-flex;max-width:100%;vertical-align:top;cursor:zoom-in}
+.app-page .photo-open img {height:148px;width:200px;max-width:100%;object-fit:contain;border-radius:10px;background:var(--panel-2)}
+.photo-viewer {position:fixed;inset:0;margin:auto;padding:0;border:none;border-radius:12px;background:var(--panel);color:var(--ink);max-width:96vw;max-height:94vh;overflow:hidden}
+.photo-viewer::backdrop {background:rgba(4,10,20,.84)}
+.photo-viewer img {display:block;max-width:96vw;max-height:94vh;object-fit:contain;cursor:zoom-out}
+.app-page .photo-viewer button {position:absolute;right:10px;top:10px;background:#091322bd;border:1px solid #ffffff60;border-radius:50%;color:white;font-size:22px;width:34px;height:34px;line-height:1}
+@media(min-width:900px){.prefs[data-section=site]>.prefs-grid,.prefs details .prefs-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:600px){.prefs{padding:14px}.settings-tabs{padding:0 14px}.prefs-grid{gap:10px}.photo-picker .photo-row{width:100%}.photo-row .photo-remove{margin-left:auto}.provider-box .prefs-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:359px){.prefs-grid{grid-template-columns:minmax(0,1fr)}}

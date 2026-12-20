@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.5.11 */
+/* TxtHarbor-build:1.6.0 */
 /*
  * 162100 留言本衍生界面，原项目版权信息保留。
  * 作者：162100.com；仅供学习交流，禁用于商业目的。
@@ -16,6 +16,8 @@ header('Content-Type: text/html; charset=UTF-8');
 if ($web['site_close'] === 1) { header('Location: 0.php'); exit; }
 $category = isset($_GET['subarea']) && is_numeric($_GET['subarea']) && isset($web['subarea'][$_GET['subarea']]) ? (int)$_GET['subarea'] : 0;
 $isAdmin = th_admin_authorized();
+try { if (th_photo_allowed(th_photo_read())) th_access_session(); } catch (Throwable $e) { /* Text posting stays available. */ }
+th_photo_background();
 ?><!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -56,6 +58,7 @@ main.maxContentWordCount = <?php echo WORD_SIZE; ?>;
             <div class="editor-toolbar"><div class="toolbar-actions"><button type="button" class="tool-button" onclick="main.clearInput('content');"><?= th_icon('clear') ?> <span>清空</span></button><button type="button" class="tool-button paste" onclick="main.pasteInput('content');"><?= th_icon('copy') ?> <span>粘贴</span></button></div></div>
           </div>
         </div>
+        <?php th_photo_editor(); ?>
         <?php if ($web['imcode_close'] !== 1 && !$isAdmin) { ?>
         <div class="field-block" id="imcodediv"><div class="field-title"><label for="imcode">验证码 <span class="redword">*</span></label></div><div class="captcha-row"><input type="text" name="imcode" id="imcode" size="6" maxlength="6" autocomplete="off" /><iframe id="imcodejs" name="imcodejs" title="验证码" frameborder="0" marginwidth="0" marginheight="0" scrolling="no" src="inc/imcode.html"></iframe></div></div>
         <?php } ?>

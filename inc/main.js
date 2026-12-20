@@ -1,4 +1,4 @@
-/* TxtHarbor-build:1.5.11 */
+/* TxtHarbor-build:1.6.0 */
 /*
 * 程序名称：162100留言本（吧）
 * 程序编码：UTF-8
@@ -225,6 +225,7 @@ main = {
         var c = document.getElementById(id || 'content');
         if (!c) return;
         c.value = '';
+        c.dispatchEvent(new Event('input',{bubbles:true}));
         this.runGetWordCount(c.id, c.id === 'subject' ? this.maxSubjectWordCount : this.maxContentWordCount);
         c.focus();
     },
@@ -522,6 +523,7 @@ main.sendManagement = async function(form, data, chosen) {
         }
         if (action === 'del') {
             chosen.forEach(function(box) { box.closest('.message-card').remove(); });
+            if (result.cleanup) main.sweepPhotos(data.get('delete_token'));
             var badge = document.querySelector('.archive-total');
             var count = Math.max(0, Number(badge.textContent) - chosen.length);
             badge.textContent = String(count);
@@ -638,4 +640,209 @@ main.syncArchive = async function(form, options, deleted) {
     });
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',setupPreviews);
     else setupPreviews();
+})();
+
+/* Private attachments: the editor stores a stable reference only. */
+(function() {
+    if (typeof document.addEventListener !== 'function') return;
+    const refPattern = /!\[[^\]\n]{0,180}\]\(th:([a-f0-9]{32})\)/gu;
+    const media = 'run.php?media=';
+    async function command(action, data) {
+        const r = await fetch(media+action, {method:'POST',body:data,credentials:'same-origin',redirect:'error'});
+        const json = await r.json().catch(()=>null);
+        if (!r.ok || !json || !json.ok) throw new Error(json?.message || '服务暂时不可用，请稍后再试');
+        return json;
+    }
+    main.sweepPhotos = async function(token) {
+        try {
+            const data = new FormData();
+            data.set('csrf',token);
+            for (let i=0;i<10;i++) if (!(await command('sweep',data)).more) break;
+        } catch (_) { /* The server keeps the retry queue. */ }
+    };
+    function uploader(box) {
+        const form=box.closest('form'), text=form.elements.content;
+        const input=box.querySelector('input'), list=box.querySelector('.photo-list');
+        const limit=+box.dataset.count, max=+box.dataset.mb;
+        const refs=()=>new Set(Array.from(text.value.matchAll(refPattern),m=>m[1]));
+        let pending=0, queue=Promise.resolve();
+        const rows=new Map();
+        function addRow(url) {
+            const row=document.createElement('div');
+            row.className='photo-row';
+            row.innerHTML='<img alt=""><span></span><button type="button" class="photo-retry" hidden>重试</button><button type="button" class="photo-remove" aria-label="移除图片">×</button>';
+            row.querySelector('img').src=url;
+            list.append(row);
+            return row;
+        }
+        function attached(row,id) {
+            rows.set(id,row);
+            row.querySelector('span').textContent='已添加';
+            row.querySelector('.photo-retry').hidden=true;
+            row.querySelector('.photo-remove').onclick=()=>{
+                text.value=text.value.replace(refPattern,(all,key)=>key===id?'':all);
+                text.dispatchEvent(new Event('input',{bubbles:true}));
+            };
+        }
+        text.addEventListener('input',()=>{
+            const ids=refs();
+            for (const [id,row] of rows) if (!ids.has(id)) {
+                URL.revokeObjectURL(row.querySelector('img').src);
+                row.remove();rows.delete(id);
+            }
+        });
+        refs().forEach(id=>attached(addRow(media+'view&small=1&photo='+id),id));
+        function start(file,row) {
+            if (pending+refs().size>=limit) { main.notify('每条最多 '+limit+' 张图片',true);return; }
+            if (!row) row=addRow(URL.createObjectURL(file));
+            const status=row.querySelector('span'), retry=row.querySelector('.photo-retry');
+            const remove=row.querySelector('.photo-remove');
+            retry.hidden=true; remove.disabled=true;
+            row.classList.remove('failed');
+            status.textContent='等待上传'; pending++;
+            queue=queue.then(async()=>{
+                try {
+                    status.textContent='正在上传';
+                    const data=new FormData();
+                    data.append('image',file);data.append('csrf',box.dataset.token);
+                    const id=await new Promise((resolve,reject)=>{
+                        const x=new XMLHttpRequest();
+                        x.open('POST',media+'upload');x.responseType='json';x.timeout=90000;
+                        x.upload.onprogress=e=>{
+                            if (e.lengthComputable) status.textContent=e.loaded===e.total?'正在压缩并存入云端':Math.round(e.loaded*100/e.total)+'%';
+                        };
+                        x.onload=()=>x.status===200 && x.response?.ok && /^[a-f0-9]{32}$/.test(x.response.id)
+                            ?resolve(x.response.id):reject(new Error(x.response?.message || '上传失败，请检查文件大小和服务配置'));
+                        x.onerror=x.ontimeout=()=>reject(new Error('连接中断，未收到上传结果'));
+                        x.send(data);
+                    });
+                    const pos=text.selectionEnd;
+                    const md='![图片](th:'+id+')';
+                    const before=pos && text.value[pos-1]!=='\n'?'\n':'';
+                    text.setRangeText(before+md+'\n',pos,pos,'end');
+                    attached(row,id);
+                    text.dispatchEvent(new Event('input',{bubbles:true}));
+                } catch(error) {
+                    row.classList.add('failed');status.textContent=error.message;
+                    retry.hidden=false;retry.onclick=()=>start(file,row);
+                    remove.onclick=()=>{URL.revokeObjectURL(row.querySelector('img').src);row.remove();};
+                } finally {pending--;remove.disabled=false;}
+            });
+        }
+        function enqueue(files) {
+            for (const file of files) {
+                if (!/^image\/(png|jpeg|webp)$/.test(file.type)) {main.notify('仅支持 JPG、PNG 和 WebP',true);continue;}
+                if (file.size>max*1048576) {main.notify('单张图片不能超过 '+max+' MB',true);continue;}
+                start(file);
+            }
+        }
+        box.querySelector('.photo-choose').onclick=()=>input.click();
+        input.onchange=()=>{enqueue(Array.from(input.files));input.value='';};
+        form.addEventListener('paste',e=>{
+            if (e.target!==text) return;
+            const files=Array.from(e.clipboardData?.files||[]);
+            if (files.length) {e.preventDefault();enqueue(files);}
+        });
+        form.addEventListener('dragover',e=>{
+            if (Array.from(e.dataTransfer.types).includes('Files')) {e.preventDefault();box.classList.add('over');}
+        });
+        form.addEventListener('dragleave',e=>{if (!form.contains(e.relatedTarget)) box.classList.remove('over');});
+        form.addEventListener('drop',e=>{
+            box.classList.remove('over');
+            if (e.dataTransfer.files.length) {e.preventDefault();enqueue(e.dataTransfer.files);}
+        });
+        form.addEventListener('submit',e=>{
+            if (!pending && !list.querySelector('.failed')) return;
+            e.preventDefault();e.stopImmediatePropagation();
+            main.notify(pending?'图片正在上传，请稍候':'请重试或移除上传失败的图片',true);
+        },true);
+    }
+    function settings(shell) {
+        function panel(name) {
+            shell.querySelectorAll('[data-panel]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.panel===name)));
+            shell.querySelectorAll('[data-section]').forEach(section=>section.hidden=section.dataset.section!==name);
+        }
+        panel(location.hash==='#images'?'images':'site');
+        shell.querySelectorAll('[data-panel]').forEach(b=>b.onclick=()=>{
+            panel(b.dataset.panel);
+            history.replaceState(null,'','#'+b.dataset.panel);
+        });
+        const categories=document.getElementById('categories');
+        const site=document.getElementById('mainform');
+        site.addEventListener('invalid',e=>{if(e.target.closest('details')) e.target.closest('details').open=true;},true);
+        site.addEventListener('submit',()=>{
+            if (!categories.children.length) {
+                const empty=document.createElement('input');empty.type='hidden';empty.name='subarea[]';categories.append(empty);
+            }
+        });
+        document.getElementById('add-category').onclick=()=>{
+            if (categories.children.length>=10) {main.notify('最多 10 个分类',true);return;}
+            const span=document.createElement('span');
+            span.innerHTML='<input name="subarea[]" maxlength="30" aria-label="分类名"><button type="button" aria-label="删除分类">×</button>';
+            categories.append(span);span.firstChild.focus();
+        };
+        categories.onclick=e=>{if (e.target.matches('button')) e.target.parentElement.remove();};
+        const form=document.getElementById('photo-settings');
+        if (!form) return;
+        const out=form.querySelector('output'), provider=form.elements.provider;
+        function choose() {
+            for (const box of form.querySelectorAll('[data-cloud]')) {
+                box.hidden=box.dataset.cloud!==provider.value;
+                box.querySelectorAll('input,select').forEach(i=>i.disabled=box.hidden);
+            }
+            out.textContent='';
+        }
+        provider.onchange=choose;choose();
+        if (form.dataset.sweep==='1') main.sweepPhotos(form.elements.csrf.value);
+        form.addEventListener('invalid',e=>{if(e.target.closest('details')) e.target.closest('details').open=true;},true);
+        let running=false,dirty=false;
+        form.oninput=()=>{dirty=true;};
+        async function act(action,b) {
+            if (running) return;
+            if (['move','clean'].includes(action) && dirty) {out.textContent='请先保存图片设置';return;}
+            if (action==='move' && !confirm('逐张复制并回读校验，通过后清理原空间副本。请保持页面打开，继续吗？')) return;
+            const data=new FormData(form);
+            if (action==='move') {data.set('from',b.dataset.from);data.set('target',form.dataset.provider);}
+            running=true;
+            const enabled=form.querySelectorAll('button:enabled, input:enabled, select:enabled');
+            enabled.forEach(el=>el.disabled=true);
+            out.textContent=action==='test'?'正在测试上传、读取和删除…':'处理中…';
+            out.className='';
+            try {
+                let r,n=0;
+                do {
+                    r=await command(action,data);
+                    if (r.more) out.textContent=action==='move'?'已迁移 '+(++n)+' 张':'正在清理…';
+                } while (r.more);
+                out.textContent=r.message;
+                if (action!=='test') {
+                    if (action==='move') await main.sweepPhotos(data.get('csrf'));
+                    setTimeout(()=>location.reload(),650);
+                    return;
+                }
+            } catch(e) {out.className='capacity-alert';out.textContent=e.message;}
+            running=false;enabled.forEach(el=>el.disabled=false);
+        }
+        form.onsubmit=e=>{e.preventDefault();act('save');};
+        form.querySelectorAll('[data-op]').forEach(b=>b.onclick=()=>act(b.dataset.op,b));
+    }
+    document.addEventListener('click',e=>{
+        const a=e.target.closest?.('.photo-open');
+        if (!a || e.ctrlKey || e.metaKey || e.shiftKey || !window.HTMLDialogElement) return;
+        e.preventDefault();
+        const dialog=document.createElement('dialog');
+        dialog.className='photo-viewer';
+        dialog.innerHTML='<button type="button" aria-label="关闭大图">×</button><img alt="加载大图中…">';
+        const img=dialog.querySelector('img');
+        img.onerror=()=>img.alt='加载失败，图片可能已失效';
+        img.src=a.href;
+        dialog.onclick=()=>dialog.close();
+        dialog.onclose=()=>dialog.remove();
+        document.body.append(dialog);dialog.showModal();
+    });
+    document.addEventListener('DOMContentLoaded',()=>{
+        document.querySelectorAll('.photo-picker').forEach(uploader);
+        const shell=document.querySelector('.settings-shell');
+        if (shell) settings(shell);
+    });
 })();

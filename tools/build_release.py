@@ -20,5 +20,16 @@ with ZipFile(OUT, 'w', ZIP_DEFLATED, compresslevel=9) as zf:
         p = BASE / name
         if not p.is_file():
             raise SystemExit(f'Missing source file: {name}')
-        zf.write(p, f'txt/{name}')
+        if name == 'inc/entries.php':
+            # The 1.5 updater recognizes only the original set of paths.
+            src = p.read_text(encoding="utf-8")
+            for module in ("photos.php", "cloud.php"):
+                marker = "require_once __DIR__.'/" + module + "';"
+                code = (BASE / "inc" / module).read_text(encoding="utf-8")
+                if src.count(marker) != 1 or not code.startswith("<?php"):
+                    raise SystemExit("Cannot bundle " + module)
+                src = src.replace(marker, code[5:])
+            zf.writestr("txt/" + name, src.encode("utf-8"))
+        else:
+            zf.write(p, f'txt/{name}')
 print(f'Created {OUT} ({OUT.stat().st_size:,} bytes) for v{VERSION}')

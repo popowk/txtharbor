@@ -2,7 +2,7 @@
 /** Isolated CLI regression for site sessions, browser-scoped admin tokens and logout. */
 $base=sys_get_temp_dir().'/th-auth-test-'.bin2hex(random_bytes(6));
 @mkdir($base.'/inc',0700,true); @mkdir($base.'/data',0700,true);
-foreach(array('admin_auth.php','entries.php','content.php') as $name) {
+foreach(array('admin_auth.php','entries.php','photos.php','cloud.php','content.php') as $name) {
     if (!@copy(dirname(__DIR__).'/inc/'.$name,$base.'/inc/'.$name)) throw new RuntimeException('Fixture setup failed');
 }
 function th_assert_auth($value,$label) {

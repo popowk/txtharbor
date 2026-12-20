@@ -268,7 +268,95 @@ async function run() {
       await page.context().close();
     }
     await checkManagement(browser,errors);
+    await checkPhotos(browser,errors);
     assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 }
 run().catch(err=>{ console.error(err); process.exitCode=1; });
+
+
+async function checkPhotos(browser,errors) {
+  // Replace only the HTTP boundary in the disposable, already unpacked package.
+  const bundled=path.join(root,'inc/entries.php');
+  const src=fs.readFileSync(bundled,'utf8');
+  const mock=fs.readFileSync('tests/photo_fixture.php','utf8').slice(5);
+  const a=src.indexOf('function th_cloud_http('), b=src.indexOf('function th_cloud_request(');
+  assert.ok(a>0 && b>a);
+  fs.writeFileSync(bundled,src.slice(0,a)+mock+src.slice(b));
+  const page=await browser.newPage({baseURL,viewport:{width:390,height:850}});
+  const guest=await browser.newPage({baseURL});
+  page.setDefaultTimeout(6500);guest.setDefaultTimeout(5000);
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.context().addCookies([{url:baseURL,name:'th_admin_auth',value:token}]);
+  await page.goto('/admin.php');
+  await page.getByRole('button',{name:'图片存储',exact:true}).click();
+  const form=page.locator('#photo-settings');
+  for (const w of [1200,390,320]) {
+    await page.setViewportSize({width:w,height:850});
+    for (const p of ['imagekit','qiniu','r2']) {
+      await form.locator('[name=provider]').selectOption(p);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),p+' '+w);
+    }
+  }
+  await form.locator('[name=mode]').selectOption('admin');
+  for (const [field,val] of Object.entries({account:'a'.repeat(32),bucket:'cloud-photos',key:'dummy-user',secret:'dummy-password'}))
+    await form.locator('[name=r2_'+field+']').fill(val);
+  await form.locator('[data-cloud=r2] [data-op=test]').click();
+  await page.waitForFunction(()=>document.querySelector('#photo-settings output').textContent.includes('均成功'));
+  await Promise.all([page.waitForNavigation(),form.locator('button[type=submit]').click()]);
+  assert.ok(!(await page.content()).includes('dummy-password'));
+  await guest.goto('/write.php');
+  assert.equal(await guest.locator('.photo-picker').count(),0);
+  assert.equal((await guest.request.post('/run.php?media=upload',{form:{csrf:'bad'}})).status(),403);
+  await page.goto('/write.php');
+  const input=page.locator('.photo-picker input');
+  const png=await page.locator('h1').screenshot();
+  const file={name:'截图.png',mimeType:'image/png',buffer:png};
+  await input.setInputFiles({...file,buffer:Buffer.from('invalid file')});
+  await page.waitForSelector('.photo-retry:visible');
+  await page.locator('.photo-remove').click();
+  await input.setInputFiles([file,file]);
+  await page.waitForFunction(()=>document.querySelectorAll('.photo-row:not(.failed) .photo-remove:enabled').length===2);
+  await page.locator('.photo-remove').last().click();
+  const content=page.locator('#content');
+  assert.equal((await content.inputValue()).match(/!\[图片\]/g).length,1);
+  for (const event of ['paste','drop']) {
+    await content.evaluate((el,[event,data])=>{
+      const dt=new DataTransfer();
+      dt.items.add(new File([Uint8Array.from(atob(data),c=>c.charCodeAt(0))],'paste.png',{type:'image/png'}));
+      el.dispatchEvent(event==='paste'?new ClipboardEvent(event,{bubbles:true,clipboardData:dt}):new DragEvent(event,{bubbles:true,dataTransfer:dt}));
+    },[event,png.toString('base64')]);
+  }
+  await page.waitForFunction(()=>document.querySelectorAll('.photo-row .photo-remove:enabled').length===3);
+  await page.locator('#publish-access-password').fill('z9y7');
+  const [published]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('/run.php') && r.request().method()==='POST'),page.locator('button[type=submit]').click()]);
+  const reply=await published.json();
+  assert.ok(reply.ok,reply.message);
+  await page.waitForURL(/focus=/);
+  const link=page.locator('.photo-open').first();
+  const image=await link.getAttribute('href');
+  assert.equal((await guest.request.get('/'+image)).status(),404);
+  assert.equal((await guest.request.get('/'+image+'&small=1')).status(),404);
+  await guest.goto('/'+reply.share_url);
+  await guest.locator('#entry-unlock-password').fill('z9y7');
+  await guest.locator('.entry-unlock-submit').click();
+  await guest.waitForSelector('.photo-open');
+  await guest.locator('.photo-open').first().click();
+  await guest.waitForFunction(()=>document.querySelector('dialog img')?.naturalWidth>0);
+  await guest.keyboard.press('Escape');
+  await page.goto('/'+reply.share_url+'&edit=1');
+  assert.equal(await page.locator('.photo-remove').count(),3);
+  await page.locator('.photo-remove').first().click();
+  await page.locator('button[type=submit]').click();
+  await page.waitForURL(/saved=1/);
+  assert.equal((await guest.request.get('/'+image)).status(),404);
+  const next=await page.locator('.photo-open').first().getAttribute('href');
+  assert.equal((await guest.request.get('/'+next)).status(),200);
+  page.on('dialog',d=>d.accept());
+  await page.goto('/index.php?admin_run=1');
+  await page.locator('.delete-entry-btn').first().click();
+  await page.waitForSelector('.archive-empty');
+  assert.equal((await guest.request.get('/'+next)).status(),404);
+  console.log('PASS: compact cloud settings, secret masking, private image-only publishing, clipboard, drop, removal, unlock and deletion');
+  await guest.context().close();await page.context().close();
+}
