@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.6.1 */
+/* TxtHarbor-build:1.6.2 */
 
 /*
 * 程序名称：162100留言本（吧）
@@ -32,7 +32,7 @@ if (isset($_GET['media'])) {
         // Session changes in another tab should not force the user to re-enter secrets.
         if (isset($_SERVER['HTTP_SEC_FETCH_SITE']) && $_SERVER['HTTP_SEC_FETCH_SITE']!=='same-origin')
             th_photo_reply(['ok'=>false,'message'=>'请在本站管理页操作'],403);
-        th_photo_reply(['ok'=>true,'csrf'=>text_v2_delete_token()]);
+        th_photo_reply(['ok'=>true,'csrf'=>text_v2_delete_token(),'settingsProof'=>th_photo_proof()]);
     }
     if (!in_array($_GET['media'],['test','verify','save','move','clean','sweep'],true))
         th_photo_reply(['ok'=>false,'message'=>'无效的设置操作'],400);
