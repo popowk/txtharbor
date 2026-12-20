@@ -92,7 +92,7 @@ function th_photo_requirements($p) {
     if (!function_exists('imagewebp') || !function_exists('imagecreatefromstring') || !(imagetypes()&IMG_WEBP))
         throw new RuntimeException('请安装支持 WebP 的 PHP GD 扩展');
     if (!function_exists('curl_init')) throw new RuntimeException('请启用 PHP cURL');
-    if ($p!=='imagekit' && !defined('CURLOPT_AWS_SIGV4')) throw new RuntimeException('请启用支持 AWS SigV4 的 PHP cURL，或选择 ImageKit');
+    if (!function_exists('hash_hmac')) throw new RuntimeException('请启用 PHP hash_hmac 用于云端请求签名');
 }
 function th_photo_allowed($s) {
     return isset($s['accounts'][$s['provider']]) && ($s['mode']==='all' || ($s['mode']==='admin' && th_is_admin()));

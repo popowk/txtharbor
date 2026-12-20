@@ -23,7 +23,20 @@ function th_cloud_http($method,$url,$body=null,$opts=[]) {
         } else $id=basename($path);
     } else {
         if (!str_ends_with($host,'.r2.cloudflarestorage.com') && !str_ends_with($host,'.qiniucs.com')) throw new RuntimeException('Unknown host');
-        if (!isset($opts[CURLOPT_AWS_SIGV4]) || !str_ends_with($opts[CURLOPT_AWS_SIGV4],':s3')) throw new RuntimeException('Missing auth');
+        $headers=[];
+        foreach ($opts[CURLOPT_HTTPHEADER]??[] as $line) {
+            [$name,$value]=explode(': ',$line,2);
+            $headers[strtolower($name)]=$value;
+        }
+        $date=$headers['x-amz-date']??'';
+        $region=str_ends_with($host,'.r2.cloudflarestorage.com')?'auto':explode('.',$host)[1];
+        $names=($method==='PUT'?'content-type;':'').'host;x-amz-content-sha256;x-amz-date';
+        $scope=substr($date,0,8).'/'.$region.'/s3/aws4_request';
+        $pattern='~^AWS4-HMAC-SHA256 Credential=[a-zA-Z0-9_-]+/'.preg_quote($scope,'~').', SignedHeaders='.$names.', Signature=[a-f0-9]{64}$~D';
+        if (!preg_match($pattern,$headers['authorization']??'') || !preg_match('/^\d{8}T\d{6}Z$/D',$date) ||
+            ($headers['host']??'')!==$host || ($headers['x-amz-content-sha256']??'')!==hash('sha256',$body??'') ||
+            ($method==='PUT' && ($headers['content-type']??'')!=='image/webp') || isset($opts[CURLOPT_USERPWD]))
+            throw new RuntimeException('Invalid signed request');
         $id=md5($url);
     }
     if (!preg_match('/^[a-f0-9]{32}$/D',$id)) throw new RuntimeException('Bad file ID');
