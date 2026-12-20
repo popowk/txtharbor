@@ -1,4 +1,4 @@
-/* TxtHarbor-build:1.5.9 */
+/* TxtHarbor-build:1.5.10 */
 /*
 * 程序名称：162100留言本（吧）
 * 程序编码：UTF-8
@@ -420,11 +420,12 @@ main = {
 
     notify: function(text, error) {
         var n = document.getElementById('text-toast');
-        if (!n) { n = document.createElement('div'); n.id = 'text-toast'; document.body.appendChild(n); }
+        if (!n) { n = document.createElement('div'); n.id = 'text-toast'; n.setAttribute('role','status'); document.body.appendChild(n); }
+        n.setAttribute('aria-live', error ? 'assertive' : 'polite');
         n.textContent = text;
         n.className = error ? 'error show' : 'show';
         if (this.toastTimer) clearTimeout(this.toastTimer);
-        this.toastTimer = setTimeout(function(){ n.className = ''; }, 2500);
+        this.toastTimer = setTimeout(function(){ n.className = ''; }, error ? 6500 : 2500);
     },
 
     confirmSubarea: function(obj) {
@@ -434,6 +435,132 @@ main = {
 		obj.id = 'is';
 	},
 
+};
+
+/* Submit only the requested action and IDs. Never retry an uncertain write. */
+main.manage = function(action, singleId) {
+    var form = document.getElementById('mainform');
+    if (!form || form.getAttribute('aria-busy') === 'true') return false;
+    var boxes = Array.from(form.querySelectorAll('.message-meta input[name="id[]"]'));
+    var reply = action === 'reply';
+    var id = reply ? form.elements.reply_id.value : singleId;
+    var chosen = boxes.filter(function(box) { return id ? box.value === id : box.checked; });
+    if (!chosen.length || (reply && !id)) {
+        main.notify('请先勾选要操作的留言', true);
+        return false;
+    }
+    if (action === 'area_to' && form.elements.area_to.value === '') {
+        main.notify('请先选择目标分类', true);
+        return false;
+    }
+    if (reply && !form.elements.content.value.trim()) {
+        main.notify('请填写回复内容', true);
+        return false;
+    }
+    if (action === 'del' && !confirm('确定永久删除' + (id ? '这条' : '选中的 ' + chosen.length + ' 条') + '留言吗？此操作不可撤销。')) return false;
+    if (!window.fetch || !window.FormData || !window.DOMParser) {
+        if (singleId) boxes.forEach(function(box) { box.checked = box.value === singleId; });
+        form.elements.act.value = action;
+        main.addSubmitSafe();
+        form.submit();
+        return false;
+    }
+    var data = new FormData();
+    data.append('act', action);
+    data.append('ajax', '1');
+    data.append('delete_token', form.elements.delete_token.value);
+    data.append('selection_count', String(chosen.length));
+    chosen.forEach(function(box) { data.append(reply ? 'reply_id' : 'id[]', box.value); });
+    if (reply) data.append('content', form.elements.content.value);
+    if (action === 'area_to') data.append('area_to', form.elements.area_to.value);
+    main.sendManagement(form, data, chosen);
+    return false;
+};
+
+main.sendManagement = async function(form, data, chosen) {
+    var action = data.get('act');
+    var ids = new Set(chosen.map(function(box) { return box.value; }));
+    var controller = window.AbortController ? new AbortController() : null;
+    var timeout = setTimeout(function() { if (controller) controller.abort(); }, 20000);
+    var pending = form.querySelectorAll('button:enabled, input[type="checkbox"]:enabled, textarea:enabled');
+    var confirmed = false;
+    form.setAttribute('aria-busy','true');
+    pending.forEach(function(el) { el.disabled = true; });
+    main.notify(action === 'del' ? '正在删除…' : '正在保存…');
+    try {
+        var options = {credentials:'same-origin',cache:'no-store',redirect:'error'};
+        if (controller) options.signal = controller.signal;
+        var response = await fetch(form.action, Object.assign({}, options, {
+            method:'POST', body:data, headers:{Accept:'application/json'}
+        }));
+        var result = await response.json();
+        if (!result || result.ok !== true || !response.ok) {
+            main.notify(result && result.message || '操作未确认，请核对列表', true);
+            if (response.status === 409 || (result && result.refresh)) await main.syncArchive(form, options);
+            return;
+        }
+        if (result.act !== action || !Array.isArray(result.ids) || result.ids.length !== ids.size ||
+            !result.ids.every(function(value) { return ids.has(value); }) || new Set(result.ids).size !== ids.size) {
+            throw new Error('Unexpected management result');
+        }
+        confirmed = true;
+        main.notify(result.message);
+        if (action !== 'reply') chosen.forEach(function(box) { box.checked = false; });
+        var editor = form.querySelector('#replydiv');
+        if (editor && (action === 'reply' || (action === 'del' && ids.has(form.elements.reply_id.value)))) {
+            editor.hidden = true;
+            form.elements.content.value = '';
+            form.elements.reply_id.value = '';
+            form.appendChild(editor);
+        }
+        if (action === 'del') {
+            chosen.forEach(function(box) { box.closest('.message-card').remove(); });
+            var badge = document.querySelector('.archive-total');
+            var count = Math.max(0, Number(badge.textContent) - chosen.length);
+            badge.textContent = String(count);
+            badge.setAttribute('aria-label','共 ' + count + ' 条');
+            if (count && !form.querySelector('.archive-pager')) return;
+        }
+        await main.syncArchive(form, options);
+    } catch (_) {
+        main.notify(confirmed ? '操作已保存，列表同步失败，请刷新查看' : '未能确认结果，请刷新核对，避免重复提交', true);
+    } finally {
+        clearTimeout(timeout);
+        pending.forEach(function(el) { el.disabled = !!el.closest('#replydiv[hidden]'); });
+        form.removeAttribute('aria-busy');
+    }
+};
+
+// Refill paginated lists, clamp an empty last page, and reuse server rendering
+// for approval, replies and category changes without navigating the whole page.
+main.syncArchive = async function(form, options) {
+    var url = new URL(window.location.href);
+    url.searchParams.delete('focus');
+    url.searchParams.delete('focus_id');
+    url.searchParams.set('p', form.dataset.page);
+    var response = await fetch(url.href, options);
+    if (!response.ok) throw new Error('Archive unavailable');
+    var doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+    var fresh = doc.querySelector('main #mainform[data-page]');
+    if (!fresh || !doc.querySelector('.admin-nav') || !fresh.querySelector('.message-card, .archive-empty'))
+        throw new Error('Missing archive');
+    var checked = new Set(Array.from(form.querySelectorAll('.message-meta input:checked'), function(box) { return box.value; }));
+    fresh.querySelectorAll('.message-meta input').forEach(function(box) { box.checked = checked.has(box.value); });
+    var editor = form.querySelector('#replydiv:not([hidden])');
+    if (editor) {
+        var target = doc.getElementById('reply_' + form.elements.reply_id.value);
+        if (target) {
+            fresh.querySelector('#replydiv').remove();
+            target.appendChild(editor);
+        } else if (form.elements.content.value.trim()) {
+            throw new Error('Draft no longer on this page');
+        }
+    }
+    if (fresh.dataset.page === '1') url.searchParams.delete('p');
+    else url.searchParams.set('p', fresh.dataset.page);
+    history.replaceState(history.state, '', url.href);
+    form.closest('main').replaceWith(fresh.closest('main'));
+    main.setupPreviews();
 };
 
 /* v1.5.7: opt-in remote image preview and accessible long-entry folding. */
@@ -455,6 +582,7 @@ main = {
             });
         });
     }
+    main.setupPreviews = setupPreviews;
     if (typeof document.addEventListener !== 'function') return;
     document.addEventListener('click',function(e) {
         var button=e.target.closest && e.target.closest('.md-load-image');

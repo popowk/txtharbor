@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.5.9 */
+/* TxtHarbor-build:1.5.10 */
 
 /*
 * 程序名称：162100留言本（吧）
@@ -13,7 +13,7 @@
 // If an unexpected fatal happens after data has been written, do not claim that
 // the post was definitely rejected: the browser must avoid an automatic retry.
 $th_json_post = isset($_POST['act'], $_POST['ajax']) &&
-    $_POST['act'] === 'write' && $_POST['ajax'] === '1';
+    in_array($_POST['act'], ['write','del','chk','reply','area_to'], true) && $_POST['ajax'] === '1';
 $GLOBALS['th_json_answer_sent'] = false;
 $GLOBALS['th_publish_stage'] = 'initial';
 if ($th_json_post) {
@@ -23,14 +23,14 @@ if ($th_json_post) {
         $err = error_get_last();
         if (!$err || !in_array($err['type'], array(E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR), true)) return;
         $ref = substr(hash('sha256', $err['file'].':'.$err['line'].':'.microtime(true)), 0, 10);
-        error_log('TxtHarbor publish failed ['.$ref.'] stage='.$GLOBALS['th_publish_stage'].' '.$err['message'].' at '.$err['file'].':'.$err['line']);
+        error_log('TxtHarbor request failed ['.$ref.'] stage='.$GLOBALS['th_publish_stage'].' '.$err['message'].' at '.$err['file'].':'.$err['line']);
         if (ob_get_level() > 0) @ob_end_clean();
         if (headers_sent()) return;
         http_response_code(500);
         header('Content-Type: application/json; charset=UTF-8');
         header('Cache-Control: no-store, private');
         echo json_encode(array('ok'=>false,
-          'message'=>'服务器运行错误（编号 '.$ref.'，阶段 '.$GLOBALS['th_publish_stage'].'）。请先查看留言列表避免重复发布，管理员可在 PHP 日志按编号定位。'),
+          'message'=>'服务器运行错误（编号 '.$ref.'，阶段 '.$GLOBALS['th_publish_stage'].'）。请先核对留言列表，避免重复提交，管理员可在 PHP 日志按编号定位。'),
           JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     });
 }
@@ -64,8 +64,27 @@ if (!function_exists('th_admin_handle_request')) {
 th_admin_handle_request($web);
 header('Content-Type: text/html; charset=UTF-8');
 
-// The editor uses an explicit JSON acknowledgement, while the original
-// iframe-based administrative actions continue to use the legacy response.
+// Keep old cached forms working during an upgrade. New clients verify the
+// operation and IDs before updating the visible list.
+function management_finish($ok, $message, $status = 400, $legacyText = '') {
+    global $th_json_post, $selected;
+    if ($th_json_post) {
+        $GLOBALS['th_json_answer_sent'] = true;
+        if (ob_get_level() > 0) ob_end_clean();
+        http_response_code($ok ? 200 : $status);
+        header('Content-Type: application/json; charset=UTF-8');
+        header('Cache-Control: private, no-store');
+        echo json_encode(['ok'=>$ok, 'message'=>$message, 'act'=>$_POST['act'],
+            'refresh'=>!$ok && !empty($GLOBALS['th_list_changed']),
+            'ids'=>$ok ? array_keys($selected) : []], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        exit;
+    }
+    $js = json_encode($message, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+    $kind = $ok ? 'ok' : 'i';
+    $callback = $ok ? ',function(){htmlbody.location.reload();},80' : '';
+    die('<script>main.addSubmitSafe_("'.$kind.'",'.$js.$callback.');</script>'.text_v2_html($legacyText ?: $message));
+}
+
 function write_finish($ok, $message, $url = '', $status = 400, $share_url = '') {
     global $th_json_post;
     if ($th_json_post) {
@@ -196,12 +215,10 @@ function filter_badwords($text) {
 					$badword = preg_replace('/\(\[\^0-9a-z\\\x80-\\\xff\]\|\(&\[#a-z0-9\]\+;\)\| \)\*$/i', '', $badword);
 					$badword = preg_replace('/^\(\[\^0-9a-z\\\x80-\\\xff\]\|\(&\[#a-z0-9\]\+;\)\| \)\*/i', '', $badword);
 					if (preg_match('/'.$badword.'/i', $text, $matches)) {
-						$output = preg_replace('/[0-9a-z]|[\x80-\xff]{2}/iU', '$0　', $matches[0]);
                         if (isset($_POST['act']) && $_POST['act'] === 'write') {
                             write_finish(false, '拒绝！内容有禁用词汇，请修改后重新提交。', '', 422);
                         }
-					die('<script> main.addSubmitSafe_(\'i\', \'拒绝！内容有禁用词汇“'.$output.'”。请返回检查\'); </script>
-						拒绝！内容有禁用词汇“'.$output.'”。请返回检查</body></html>');
+                        management_finish(false, '内容有禁用词汇，请修改后重新提交。', 422);
 					}
 					unset($matches);
 				}
@@ -359,7 +376,7 @@ if (!$th_json_post) {
 <head>
 <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
 <title></title>
-<script language="javascript" type="text/javascript" src="inc/main.js"></script>
+<script language="javascript" type="text/javascript" src="inc/main.js?v=<?= rawurlencode(th_update_version()) ?>"></script>
 </head>
 <body>
 <?php
@@ -371,7 +388,7 @@ if (in_array($_POST['act'], array('set','up','area_to','reply','chk','del'), tru
     $token = $_POST['delete_token'] ?? null;
     if (!ADMIN_POWER || !is_string($token) || !hash_equals(text_v2_delete_token(), $token)) {
         http_response_code(403);
-        die('<script>main.addSubmitSafe_("i","权限不足或会话已失效，请刷新后重试");</script>验证失败');
+        management_finish(false, '登录已失效或权限不足，请重新登录。', 403, '验证失败');
     }
 }
 
@@ -558,20 +575,23 @@ if ($_POST['act'] === 'write') :
 // 单条和批量操作均使用当前索引中的留言 ID，客户端不提供写入位置。
 elseif (in_array($_POST['act'], array('chk','area_to','del','reply'), true)) :
     $action = $_POST['act'];
+    $GLOBALS['th_publish_stage'] = 'manage-'.$action;
     $lock = @fopen('data/.th-write.lock', 'c');
-    if (!$lock || !flock($lock, LOCK_EX)) die('<script>main.addSubmitSafe_("i","数据库繁忙，请重试");</script>');
+    if (!$lock || !f_lock($lock)) management_finish(false, '数据库繁忙，请重试', 503);
     try {
         $ids = $action === 'reply' ? array($_POST['reply_id'] ?? '') : ($_POST['id'] ?? array());
+        if ($th_json_post && (!is_array($ids) || (string)count($ids) !== ($_POST['selection_count'] ?? '')))
+            management_finish(false, '选择的留言数量不一致，操作已取消。', 422);
         $selected = th_selected_entries($ids);
     } catch (Throwable $error) {
-        die('<script>main.addSubmitSafe_("i","请刷新列表并重新选择留言");</script>操作已取消');
+        management_finish(false, '请刷新列表并重新选择留言', 409, '操作已取消');
     }
 
     if ($action === 'reply') {
         $reply_entry = reset($selected);
         $reply_text = $_POST['content'] ?? null;
         if ($reply_entry['pending'] || !is_string($reply_text) || text_v2_problem($reply_text, WORD_SIZE, '回复') !== '')
-            die('<script>main.addSubmitSafe_("i","留言待审核或回复内容不合法");</script>回复已取消');
+            management_finish(false, '留言待审核或回复内容不合法', 422);
         filter_badwords($reply_text);
         try {
             th_metadata_update(function($all) use($reply_entry, $reply_text) {
@@ -579,17 +599,17 @@ elseif (in_array($_POST['act'], array('chk','area_to','del','reply'), true)) :
                 return $all;
             });
         } catch (Throwable $error) {
-            die('<script>main.addSubmitSafe_("i","回复保存失败");</script>回复保存失败');
+            management_finish(false, '回复保存失败', 503);
         }
-        die('<script>main.addSubmitSafe_("ok","回复已保存","htmlbody.location.reload();",80);</script>回复完成');
+        management_finish(true, '回复已保存');
     }
 
     if ($action === 'chk' || $action === 'area_to') {
         $target = $_POST['area_to'] ?? '';
         if ($action === 'area_to' && (!is_string($target) || !preg_match('/^[0-9]$/D', $target) || !isset($web['subarea'][$target])))
-            die('<script>main.addSubmitSafe_("i","所选分类不存在");</script>分类不存在');
+            management_finish(false, '所选分类不存在', 422);
         $fp = @fopen('data/file.php', 'rb+');
-        if (!$fp || !f_lock($fp)) die('<script>main.addSubmitSafe_("i","无法锁定留言文件");</script>操作取消');
+        if (!$fp || !f_lock($fp)) management_finish(false, '无法锁定留言文件', 503);
         $changed = 0;
         foreach ($selected as $entry) {
             if ($action === 'chk') {
@@ -606,28 +626,29 @@ elseif (in_array($_POST['act'], array('chk','area_to','del','reply'), true)) :
             }
             if (fseek($fp, $at) !== 0 || fread($fp, strlen($expected)) !== $expected ||
                 fseek($fp, $at) !== 0 || fwrite($fp, $replacement) !== strlen($replacement))
-                die('<script>main.addSubmitSafe_("i","写入中断，请刷新查看已处理的留言");</script>写入中断');
+                management_finish(false, '写入中断，请刷新查看已处理的留言', 503);
+            $GLOBALS['th_list_changed'] = true;
             ++$changed;
         }
         fclose($fp);
-        die('<script>main.addSubmitSafe_("ok","已处理'.$changed.'条留言","htmlbody.location.reload();",150);</script>处理完成');
+        management_finish(true, $changed ? ($action==='chk'?'已核准 ':'已修改分类 ').$changed.' 条留言' : '所选留言无需更改');
     }
 
     // Only recycle slots after the corresponding index records are removed.
     $th_deleted_ids = array_keys($selected);
     $ADD_SPA = array();
     $index = @fopen('data/index.txt', 'rb+');
-    if (!$index || !f_lock($index)) die('<script>main.addSubmitSafe_("i","无法锁定索引");</script>删除取消');
+    if (!$index || !f_lock($index)) management_finish(false, '无法锁定索引', 503);
     $before = stream_get_contents($index);
     if ($before === false || strlen($before) !== fstat($index)['size'] || strlen($before) % INDEX_WIDTH !== 0)
-        die('<script>main.addSubmitSafe_("i","索引读取失败");</script>删除取消');
+        management_finish(false, '索引读取失败', 503);
     $cursor = 0;
     $after = '';
     foreach ($selected as $entry) {
         $pos = $entry['pos'];
         $slot = $entry['loc'].'|'.$entry['len'];
         if ($pos < $cursor || trim(substr($before, $pos, INDEX_WIDTH)) !== $slot)
-            die('<script>main.addSubmitSafe_("i","索引已变化，请刷新页面");</script>删除取消');
+            management_finish(false, '索引已变化，请刷新页面', 409);
         $after .= substr($before, $cursor, $pos - $cursor);
         $cursor = $pos + INDEX_WIDTH;
         $ADD_SPA[] = str_pad($slot, INDEX_WIDTH, ' ');
@@ -637,12 +658,15 @@ elseif (in_array($_POST['act'], array('chk','area_to','del','reply'), true)) :
         !ftruncate($index, strlen($after)) || !fflush($index)) {
         if (!rewind($index) || fwrite($index, $before) !== strlen($before) || !ftruncate($index, strlen($before)) || !fflush($index))
             error_log('TxtHarbor: index rollback failed, restore data/index.txt from backup');
-        die('<script>main.addSubmitSafe_("i","索引写入失败，请检查备份");</script>删除失败');
+        management_finish(false, '索引写入失败，请检查备份', 503);
     }
     fclose($index);
+    $GLOBALS['th_list_changed'] = true;
     if ($after === '') {
-        file_put_contents('data/space.txt', '', LOCK_EX);
-        file_put_contents('data/file.php', '<?php die(); ?>', LOCK_EX);
+        // Never truncate the body while a stale free-space map may still refer to it.
+        if (file_put_contents('data/space.txt', '', LOCK_EX) !== 0 ||
+            file_put_contents('data/file.php', '<?php die(); ?>', LOCK_EX) !== 15)
+            error_log('TxtHarbor: empty archive storage could not be reset');
     } else {
         try { comb_space(); }
         catch (Throwable $error) { error_log('TxtHarbor free-space update failed: '.$error->getMessage()); }
@@ -655,11 +679,11 @@ elseif (in_array($_POST['act'], array('chk','area_to','del','reply'), true)) :
                 return $all;
             });
         } catch (Throwable $e) {
-            die('<script>main.addSubmitSafe_("i","留言索引已删除，但扩展信息清理失败，请联系管理员检查 data/entry_meta.php");</script>扩展信息清理失败');
+            management_finish(false, '留言索引已删除，但扩展信息清理失败，请联系管理员检查 data/entry_meta.php', 503);
         }
     }
 
-    die('<script>main.addSubmitSafe_("ok","删除完成","htmlbody.location.reload();",80);</script>删除完成');
+    management_finish(true, '已删除 '.count($selected).' 条留言');
 
 elseif ($_POST['act'] === 'set') :
 	if ($_POST['password'] == '') {

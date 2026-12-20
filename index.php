@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.5.9 */
+/* TxtHarbor-build:1.5.10 */
 
 /*
 * 程序名称：162100留言本（吧）
@@ -117,13 +117,13 @@ function get_list($entry) {
     $is_pending = $entry['pending'];
     $content = th_entry_body_html($entry, ADMIN_POWER);
     if ($is_pending && $managing) {
-        $content = '<span class="approved">内容审核中 <button type="button" onclick="return thManageOne(\'chk\',\''.$entry['id'].'\')">核准</button></span>'.$content;
+        $content = '<span class="approved">内容审核中 <button type="button" onclick="return main.manage(\'chk\',\''.$entry['id'].'\')">核准</button></span>'.$content;
     }
     $copy_button = th_entry_controls($entry, ADMIN_POWER);
     if ($managing && !$is_pending) {
         $copy_button .= '<button type="button" class="entry-action" onclick="main.reply(\''.$entry['id'].'\')">回复</button>';
     }
-    $delete_button = ADMIN_POWER ? '<button type="button" class="delete-entry-btn" onclick="return thManageOne(\'del\',\''.$entry['id'].'\');">删除</button>' : '';
+    $delete_button = ADMIN_POWER ? '<button type="button" class="delete-entry-btn" onclick="return main.manage(\'del\',\''.$entry['id'].'\');">删除</button>' : '';
 
 	$date = gmdate("Y-m-d H:i:s", $entry['created_at'] + floatval($web["time_pos"]) * 3600);
 
@@ -201,7 +201,7 @@ if ($managing) {
         <label><a href="javascript:void(0)" onclick="main.allChoose(\'id[]\',1,1);return false;">全选</a> · <a href="javascript:void(0)" onclick="main.allChoose(\'id[]\',1,0);return false;">反选</a> · <a href="javascript:void(0)" onclick="main.allChoose(\'id[]\',0,0);return false;">不选</a></label>
       </span>
       <span>
-        <label class="yellowbg"><a href="javascript:void(0);" onclick="main.addSubmitSafe(); document.getElementById(\'act\').value=\'chk\'; document.getElementById(\'mainform\').submit(); return false;">核准</a></label><label class="yellowbg"><a href="javascript:void(0);" onclick="return thDeleteSelected();">删除</a></label><label class="yellowbg"><a href="javascript:void(0);" onclick="document.getElementById(\'manage_area\').style.display=\'block\'; document.getElementById(\'act\').value=\'area_to\';">更改分类</a></label>
+        <label class="yellowbg"><a href="javascript:void(0);" onclick="return main.manage(\'chk\');">核准</a></label><label class="yellowbg"><a href="javascript:void(0);" onclick="return main.manage(\'del\');">删除</a></label><label class="yellowbg"><a href="javascript:void(0);" onclick="document.getElementById(\'manage_area\').style.display=\'block\';">更改分类</a></label>
       </span> 
     </div>
   </div>';
@@ -213,7 +213,7 @@ if ($managing) {
 				$text_admin_run_hand .= ' <label for="p'.$key.'" onclick="main.confirmSubarea(this); htmlbody.document.getElementById(\'area_to\').value=\''.$key.'\';"><span>'.$val.'</span></label> ';
 			}
 		}
-		$text_admin_run_hand .= '</span><span><button type="button" class="send2" onClick="document.getElementById(\'act\').value=\'area_to\'; main.addSubmitSafe(); document.getElementById(\'mainform\').submit();">提交</button>  <a href="javascript:void(0);" onclick="document.getElementById(\'manage_area\').style.display=\'none\'; document.getElementById(\'act\').value=\'\';">取消</a></span> </div>
+		$text_admin_run_hand .= '</span><span><button type="button" class="send2" onclick="return main.manage(\'area_to\');">提交</button>  <a href="javascript:void(0);" onclick="document.getElementById(\'manage_area\').style.display=\'none\'; document.getElementById(\'act\').value=\'\';">取消</a></span> </div>
   </div></div>';
 
 }
@@ -233,6 +233,7 @@ main.allChoose = function(o, v1, v2) {
 <?php if ($managing): ?>
 main.reply = function(id) {
     const target = document.getElementById('reply_' + id);
+    if (document.getElementById('mainform').getAttribute('aria-busy') === 'true') return;
     const editor = document.getElementById('replydiv');
     if (editor.parentElement !== target && editor.querySelector('textarea').value && !confirm('切换留言会清空当前回复，继续吗？')) return;
     if (editor.parentElement !== target) {
@@ -241,6 +242,7 @@ main.reply = function(id) {
     }
     target.appendChild(editor);
     editor.hidden = false;
+    editor.querySelector('textarea').disabled = false;
     editor.querySelector('[name="reply_id"]').value = id;
     document.getElementById('content').focus();
 };
@@ -255,34 +257,6 @@ main.pp = function(s) {
 -->
 </script>
 
-<script>
-function thDeleteSelected() {
-  var form = document.getElementById('mainform');
-  var count = form ? form.querySelectorAll('input[name="id[]"]:checked').length : 0;
-  if (!count) { alert('请先勾选需要删除的留言。'); return false; }
-  if (!confirm('确定永久删除选中的 ' + count + ' 条留言吗？此操作不可撤销。')) return false;
-  document.getElementById('act').value = 'del';
-  main.addSubmitSafe();
-  form.submit();
-  return false;
-}
-function thManageOne(action, id) {
-  if (action === 'del' && !confirm('确定永久删除这条留言吗？删除后不可恢复。')) return false;
-  var form = document.getElementById('mainform');
-  if (!form) return false;
-  var boxes = form.querySelectorAll('input[name="id[]"]');
-  var found = false;
-  for (var i=0; i<boxes.length; i++) {
-    boxes[i].checked = boxes[i].value === id;
-    if (boxes[i].checked) found = true;
-  }
-  if (!found) { alert('没有找到这条留言，请刷新页面再试。'); return false; }
-  document.getElementById('act').value = action;
-  main.addSubmitSafe();
-  form.submit();
-  return false;
-}
-</script>
 </head>
 <body class="app-page archive-page">
 
@@ -311,7 +285,7 @@ if (!file_exists('data') || !file_exists('data/index.txt') || !file_exists('data
 	die('查不到数据库文件！</body></html>');
 }
 ?>
-<form action="run.php" method="post" name="mainform" id="mainform" target="lastFrame">
+<form action="run.php" method="post" name="mainform" id="mainform" data-page="<?= (int)$p ?>" target="lastFrame" onsubmit="return main.manage('reply')">
   <input type="hidden" name="act" id="act" value="" />
   <input type="hidden" name="area_to" id="area_to" value="" />
   <input type="hidden" name="delete_token" value="<?php echo text_v2_delete_token(); ?>" />
@@ -350,10 +324,10 @@ unset($text);
   <div id="replydiv" hidden>
     <input type="hidden" name="reply_id" value="">
     <fieldset><legend>管理员回复</legend>
-      <textarea id="content" name="content" rows="5" aria-label="管理员回复" required
+      <textarea id="content" name="content" rows="5" aria-label="管理员回复" required disabled
         oninput="main.runGetWordCount('content', <?php echo (int)WORD_SIZE; ?>)"></textarea>
       <span id="max_words_content"></span>
-      <button type="submit" class="send2" onclick="document.getElementById('act').value='reply'">回复</button>
+      <button type="submit" class="send2">回复</button>
     </fieldset>
   </div>
 <?php endif; ?>

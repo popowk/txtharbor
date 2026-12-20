@@ -1,4 +1,4 @@
-/* TxtHarbor-build:1.5.9 */
+/* TxtHarbor-build:1.5.10 */
 /* Light + dark visual system for TxtHarbor. Loaded after the existing layout stylesheet. */
 :root[data-theme="dark"] { color-scheme: dark; }
 :root[data-theme="light"] {
@@ -307,3 +307,7 @@
   .app-page .message-card .entry-buttons:has(.delete-entry-btn) .open-entry {grid-column:3; grid-row:1}
   .app-page .message-card .entry-buttons:has(.delete-entry-btn) .delete-entry-btn {grid-column:3}
 }
+
+.archive-page #mainform[aria-busy="true"] #manage {pointer-events:none; opacity:.6}
+.archive-page #mainform[aria-busy="true"] button:disabled {cursor:wait; opacity:.6}
+.archive-page #text-toast {max-width:calc(100vw - 24px); width:max-content; overflow-wrap:anywhere; pointer-events:none}
