@@ -15,7 +15,10 @@ header('Pragma: no-cache');
 header('Expires: 0');
 if (!th_admin_authorized()) {
     http_response_code(403);
-    echo '<!doctype html><html lang="zh"><meta charset="utf-8"><title>请先登录管理后台</title><body><p>请先从 <a href="admin.php">管理设置</a> 登录后再进入更新中心。</p></body></html>';
+    ?><!DOCTYPE html><html lang="zh-CN"><head><?php $pageTitle = '请先登录'; th_page_head($web, $pageTitle); ?></head>
+    <body class="app-page"><?php th_page_header($web, 'settings'); ?>
+    <main class="page-main"><section class="intro body"><h1><?= $pageTitle ?></h1></section>
+    <p class="body access-note">登录后可查看版本信息。<a href="admin.php">管理员登录</a></p></main></body></html><?php
     exit;
 }
 function th_h($value) { return htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'); }
@@ -75,19 +78,14 @@ $runtime = th_runtime_health();
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<?php $pageTitle = '版本更新'; th_page_head($web, $pageTitle); ?>
 <meta name="robots" content="noindex,nofollow">
-<title>版本更新 · TxtHarbor</title>
-<script src="inc/theme.js?v=<?php echo rawurlencode(trim((string)@file_get_contents(__DIR__.'/VERSION'))); ?>&amp;t=<?php echo @filemtime('inc/theme.js'); ?>"></script>
-<link rel="stylesheet" href="inc/style.css?<?php echo @filemtime('inc/style.css'); ?>">
-<link rel="stylesheet" href="inc/modern.css?<?php echo @filemtime('inc/modern.css'); ?>">
 <style>
-.update-wrap{max-width:980px;margin:0 auto;padding:0 20px 65px}
+.update-wrap{overflow-wrap:anywhere}
 .update-shell{background:#112136;border:1px solid #2d4761;border-radius:15px;padding:27px;margin-bottom:16px;color:#d6e7f4}
 .update-shell h2{font-size:18px;color:#f1faff;margin:0 0 15px;font-weight:700}
 .update-shell p,.update-shell small{color:#91adc4;font-size:13px;line-height:1.9}
-.update-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.update-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .update-form-row{margin-bottom:19px}
 .update-form-row label{display:block;color:#a7becf;font-size:12px;font-weight:700;margin-bottom:9px}
 .update-form-row input,.update-form-row select{box-sizing:border-box;display:block;width:100%;padding:12px 13px;background:#091928;border:1px solid #35516e;border-radius:8px;color:#f0f6fc;font-size:14px;min-width:0}
@@ -106,22 +104,15 @@ $runtime = th_runtime_health();
 .update-meta b{color:#d3f9ff}
 .update-tip{font-size:12px;color:#a1b9cb;margin:14px 0 0;line-height:1.9}
 .update-links{display:flex;gap:18px;flex-wrap:wrap}
-@media(max-width:700px){.update-grid{grid-template-columns:1fr}.update-shell{padding:20px}.update-wrap{padding:0 13px 50px}}
+@media(max-width:700px){.update-grid{grid-template-columns:1fr}.update-shell{padding:20px}}
 </style>
-<link rel="stylesheet" href="inc/theme.css?v=<?php echo rawurlencode(trim((string)@file_get_contents(__DIR__.'/VERSION'))); ?>&amp;t=<?php echo @filemtime('inc/theme.css'); ?>">
 </head>
 <body class="app-page admin-page">
-<header id="top"><div class="body top-inner"><a href="./" id="logo"><span class="brand-symbol">T<span>_</span></span><span class="brand-name">TxtHarbor</span></a><nav class="site-nav"><a href="./">留言列表</a><a href="index.php?admin_run=1">留言管理</a><a href="admin.php">站点设置</a><a href="update.php" class="active">版本更新</a><a href="run.php?act=logout">退出管理员</a></nav><div class="theme-control">
-      <button type="button" class="theme-toggle" id="theme-toggle" aria-label="点击切换主题" title="点击切换主题"><span class="theme-icon" aria-hidden="true">◐</span><span id="theme-label">自动</span></button><button type="button" class="theme-menu-toggle" id="theme-menu-toggle" aria-label="选择主题模式" aria-haspopup="true" aria-expanded="false" aria-controls="theme-menu" title="选择自动、浅色或深色模式"><span class="theme-chevron" aria-hidden="true">⌄</span></button>
-      <div class="theme-menu" id="theme-menu" role="group" aria-label="显示主题" hidden>
-        <button type="button" data-theme-choice="auto">◐ <span>自动</span></button>
-        <button type="button" data-theme-choice="light">☀ <span>浅色</span></button>
-        <button type="button" data-theme-choice="dark">☾ <span>深色</span></button>
-      </div>
-    </div></div></header>
+
+<?php th_page_header($web, 'update', true); ?>
 <main class="page-main">
-<section class="intro update-wrap"><h1>版本更新</h1></section>
-<div class="update-wrap">
+<section class="intro body"><h1><?= $pageTitle ?></h1></section>
+<div class="body update-wrap">
 <?php if ($error !== ''): ?><div class="update-notice error" role="alert"><?php echo th_h($error); ?></div><?php endif; ?>
 <?php if ($success !== ''): ?><div class="update-notice" role="status"><?php echo th_h($success); ?></div><?php endif; ?>
 <div class="update-grid">

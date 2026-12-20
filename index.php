@@ -106,7 +106,7 @@ function get_list($entry) {
     }
     $area = '';
     if (isset($web['subarea'][$areaId]) || $ip !== '') {
-        $area = '<a href="write.php?subarea='.rawurlencode($areaId).'" class="area"'.$ipTitle.'><img src="img/area.png" alt="发表版区" />'
+        $area = '<a href="write.php?subarea='.rawurlencode($areaId).'" class="area"'.$ipTitle.'>'
             .text_v2_html($web['subarea'][$areaId] ?? '').$ipLabel.'</a>';
     }
     $is_pending = $entry['pending'];
@@ -118,7 +118,7 @@ function get_list($entry) {
     if ($managing && !$is_pending) {
         $copy_button .= '<button type="button" class="entry-action" onclick="main.reply(\''.$entry['id'].'\')">回复</button>';
     }
-    $delete_button = ADMIN_POWER ? '<button type="button" class="delete-entry-btn" onclick="return thManageOne(\'del\',\''.$entry['id'].'\');">删除留言</button>' : '';
+    $delete_button = ADMIN_POWER ? '<button type="button" class="delete-entry-btn" onclick="return thManageOne(\'del\',\''.$entry['id'].'\');">删除</button>' : '';
 
 	$date = gmdate("Y-m-d H:i:s", $entry['created_at'] + floatval($web["time_pos"]) * 3600);
 
@@ -134,10 +134,11 @@ function get_list($entry) {
   <article class="body rounded message-card" id="area_'.$loc.'|'.$len.'|'.$pos.'">
     <div class="title"><label for="m_'.$loc.'|'.$len.'|'.$pos.'" class="m"><input name="id[]" id="m_'.$loc.'|'.$len.'|'.$pos.'" type="checkbox" value="'.$entry['id'].'" /></label></div>
     <div class="texts">
-      <div class="title_bottom"><div class="message-meta"><span class="message-dot"></span>'.$area.'<span class="message-date">'.$date.'</span></div>'.($entry['pinned']?'<span class="entry-pin">📌 置顶</span>':'').'<span class="entry-buttons">'.$copy_button.$delete_button.'</span></div>
+      <div class="title_bottom"><div class="message-meta">'.($entry['pinned']?'<span class="entry-pin">'.th_icon('pin').'置顶</span>':'').$area.'<span class="message-date">'.th_icon('clock').$date.'</span></div></div>
       <div class="text th-entry-preview" data-preview-limit="'.(defined('MAXHEIGHT_SIZE') ? max(0,min(2000,(int)MAXHEIGHT_SIZE)) : 0).'">'.$content.'</div>
       <button type="button" class="th-expand-entry" aria-expanded="false" hidden>展开全文</button>
       '.$reply_html.'
+      <div class="entry-buttons">'.$copy_button.$delete_button.'</div>
     </div>
     '.($managing && !$is_pending ? '<div id="reply_'.$entry['id'].'"></div>' : '').'
   </article>';
@@ -145,7 +146,7 @@ function get_list($entry) {
 }
 //----------------------------------------------------------------------------------
 
-$text = $text_admin_run_css = $text_admin_run_hand = $text_admin_exit = $text_admin_run_login = '';
+$text = $text_admin_run_css = $text_admin_run_hand = $text_admin_run_login = '';
 $managing = ADMIN_POWER && ($_GET['admin_run'] ?? '') === '1';
 $sort_order = in_array($_GET['order'] ?? '', array('1', '2'), true)
     ? (int)$_GET['order'] : (int)$web['order'];
@@ -190,7 +191,7 @@ define('SELF_SCRIPT', preg_replace('/(\?.*)*$/', '', $_SERVER['REQUEST_URI']));
 if (($_GET['admin_run'] ?? '') === '1') {
 	if (ADMIN_POWER) {
 		$pp .= '&admin_run=1';
-        $text_admin_run_css = '<style>.title { display:block !important; }</style>';
+        $text_admin_run_css = '<style>.message-card .title { display:block !important; }</style>';
 		$text_admin_run_hand = '<div id="manage">
   <div class="body">
     <div class="nav">
@@ -213,28 +214,16 @@ if (($_GET['admin_run'] ?? '') === '1') {
 		$text_admin_run_hand .= '</span><span><button type="button" class="send2" onClick="document.getElementById(\'act\').value=\'area_to\'; main.addSubmitSafe(); document.getElementById(\'mainform\').submit();">提交</button>  <a href="javascript:void(0);" onclick="document.getElementById(\'manage_area\').style.display=\'none\'; document.getElementById(\'act\').value=\'\';">取消</a></span> </div>
   </div></div>';
 
-		$text_admin_exit .= '<label><a href="'.pp(SELF_SCRIPT.preg_replace('/\&*admin_run=1/i', '', '?p='.$p.$pp)).'">退出</a></label>';
-
 	} else {
 		$text_admin_run_login = th_admin_login_html('index');
 
 	}
 }
 ?><!DOCTYPE html>
-<html lang="zh">
+<html lang="zh-CN">
 <head>
-<meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1.0,user-scalable=no,shrink-to-fit=no" />
-<meta name="applicable-device" content="pc,mobile" />
-<meta name="color-scheme" content="light dark" />
-<title><?php echo $web['sitename']; ?></title>
-<script src="inc/theme.js?v=<?php echo rawurlencode(trim((string)@file_get_contents(__DIR__.'/VERSION'))); ?>&amp;t=<?php echo @filemtime('inc/theme.js'); ?>"></script>
-<link id="css" href="inc/style.css?<?php echo filemtime('inc/style.css'); ?>" rel="stylesheet" type="text/css">
-<link href="inc/modern.css?<?php echo filemtime('inc/modern.css'); ?>" rel="stylesheet" type="text/css">
-<link href="inc/entries.css?<?php echo @filemtime('inc/entries.css'); ?>" rel="stylesheet" type="text/css">
-<link rel="stylesheet" href="inc/theme.css?v=<?php echo rawurlencode(trim((string)@file_get_contents(__DIR__.'/VERSION'))); ?>&amp;t=<?php echo @filemtime('inc/theme.css'); ?>">
+<?php $pageTitle = $managing ? '留言管理' : '留言列表'; th_page_head($web, $pageTitle); ?>
 <?php echo $text_admin_run_css; unset($text_admin_run_css); ?>
-<script language="javascript" type="text/javascript" src="inc/main.js?v=<?php echo rawurlencode(trim((string)@file_get_contents(__DIR__.'/VERSION'))); ?>&amp;t=<?php echo filemtime('inc/main.js'); ?>"></script>
 <script language="javascript" type="text/javascript">
 <!--
 main.allChoose = function(o, v1, v2) {
@@ -300,33 +289,16 @@ function thManageOne(action, id) {
 </head>
 <body class="app-page archive-page">
 
-<header id="top">
-  <div class="body top-inner">
-    <a href="./" id="logo"><span class="brand-symbol">T<span>_</span></span><span class="brand-name"><?php echo text_v2_html($web['sitename']); ?></span></a>
-    <nav class="site-nav" aria-label="主要导航"><a href="./" class="active">浏览内容</a><a href="write.php">新建留言</a><?php echo ADMIN_POWER ? '<a href="index.php?admin_run=1">留言管理</a><a href="update.php">版本更新</a>'.$text_admin_exit.'<a href="run.php?act=logout">退出管理员</a>' : ''; ?></nav><div class="theme-control">
-      <button type="button" class="theme-toggle" id="theme-toggle" aria-label="点击切换主题" title="点击切换主题"><span class="theme-icon" aria-hidden="true">◐</span><span id="theme-label">自动</span></button><button type="button" class="theme-menu-toggle" id="theme-menu-toggle" aria-label="选择主题模式" aria-haspopup="true" aria-expanded="false" aria-controls="theme-menu" title="选择自动、浅色或深色模式"><span class="theme-chevron" aria-hidden="true">⌄</span></button>
-      <div class="theme-menu" id="theme-menu" role="group" aria-label="显示主题" hidden>
-        <button type="button" data-theme-choice="auto">◐ <span>自动</span></button>
-        <button type="button" data-theme-choice="light">☀ <span>浅色</span></button>
-        <button type="button" data-theme-choice="dark">☾ <span>深色</span></button>
-      </div>
-    </div>
-  </div>
-  <iframe id="lastFrame" name="lastFrame" title="操作结果" frameborder="0" style="display:none;"></iframe>
-</header>
+
+<?php th_page_header($web, $managing ? 'manage' : 'list', ADMIN_POWER); ?>
 <main class="page-main">
-  <section class="intro body">
-    <div class="intro-flex"><div><h1>留言列表</h1></div><a class="primary-link" href="write.php">＋ 发布留言</a></div>
-  </section>
-  <?php if (ADMIN_POWER): ?><div class="body management-entry"><a href="index.php?admin_run=1" class="manage-link">留言管理 · 批量操作</a><a href="admin.php" class="manage-link">站点设置</a><a href="update.php" class="manage-link">版本更新</a></div><?php endif; ?>
   <?php
   $sort_base_url = SELF_SCRIPT.'?p='.(int)$p.preg_replace('/&order=\d*/i', '', $pp);
   ?>
-  <div class="body archive-heading">
-    <h2>全部留言 <span class="archive-total"><?php echo (int)$n; ?></span></h2>
+  <div class="body intro archive-heading">
+    <h1><?= $pageTitle ?> <span class="archive-total" aria-label="共 <?= (int)$n ?> 条"><?= (int)$n ?></span></h1>
     <?php if ($n > 0): ?>
     <div class="archive-sort" id="order">
-      <label class="sort-caption" for="archive-order">排序</label>
       <select id="archive-order" aria-label="留言排序方式" data-base-url="<?php echo htmlspecialchars($sort_base_url, ENT_QUOTES, 'UTF-8'); ?>"
           onchange="location.href=main.pp(this.getAttribute('data-base-url')+'&order='+this.value)">
         <option value="1"<?php echo $sort_order !== 2 ? ' selected' : ''; ?>>最新优先</option>
@@ -359,16 +331,15 @@ if ($n > 0) {
     $text .= get_page_foot($n, $web['pagesize'], $p);
 } else {
 	$text .= '
-  <div class="body rounded">
+  <div class="body rounded archive-empty">
     <div class="texts">
-      <p>暂无留言，发布第一条内容吧。</p>
+      <span class="empty-mark">'.th_icon('boat').'</span>
+      <h2>还没有留言</h2><a class="primary-link" href="write.php">写下第一条留言</a>
       <p id="subarea">';
-	if (count($web['subarea']) > 0) {
+	if (count($web['subarea']) > 1) {
 		foreach ($web['subarea'] as $key => $val) {
 			$text .= '<label><a href="write.php?subarea='.$key.'"><span>'.$val.'</span></a></label>';
 		}
-	} else {
-		$text .= '<label><a href="write.php"><span><b>发表留言</b></span></a></label>';
 	}
 	$text .= '
       </p>
@@ -394,7 +365,7 @@ unset($text);
 </form>
 </main>
 <div id="foot">
-  <div class="body"><span>© <?php echo gmdate("Y", time() + floatval($web["time_pos"]) * 3600); ?> <?php echo isset($web['sitename']) ? text_v2_html($web['sitename']) : ''; ?></span><span></span></div>
+  <div class="body"><span>© <?php echo gmdate("Y", time() + floatval($web["time_pos"]) * 3600); ?> <?= text_v2_html(th_site_label($web)) ?></span><span></span></div>
   <noscript><div class="warning">您的浏览器不支持javascript，部分功能无法使用！</div></noscript>
 </div>
 <?php if ($recent_focus_id !== '') { ?>

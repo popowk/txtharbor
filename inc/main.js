@@ -405,9 +405,14 @@ main = {
                 if (!worked) throw new Error('copy failed');
             }
             if (button) {
-                var label = button.textContent;
-                button.textContent = '✓ 已复制';
-                window.setTimeout(function(){ button.textContent = label; }, 1400);
+                var feedback = button.querySelector('.copy-label') || button;
+                if (!feedback.copyTimer) feedback.originalText = feedback.textContent;
+                window.clearTimeout(feedback.copyTimer);
+                feedback.textContent = '已复制';
+                feedback.copyTimer = window.setTimeout(function(){
+                    feedback.textContent = feedback.originalText;
+                    feedback.copyTimer = null;
+                }, 1400);
             }
             this.notify('原文已复制');
         } catch(e) { this.notify('复制失败，请手动选中文本复制', true); }
