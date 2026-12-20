@@ -35,7 +35,7 @@ function th_cloud_http($method,$url,$body=null,$opts=[]) {
         $pattern='~^AWS4-HMAC-SHA256 Credential=[a-zA-Z0-9_-]+/'.preg_quote($scope,'~').', SignedHeaders='.$names.', Signature=[a-f0-9]{64}$~D';
         if (!preg_match($pattern,$headers['authorization']??'') || !preg_match('/^\d{8}T\d{6}Z$/D',$date) ||
             ($headers['host']??'')!==$host || ($headers['x-amz-content-sha256']??'')!==hash('sha256',$body??'') ||
-            ($method==='PUT' && ($headers['content-type']??'')!=='image/webp') || isset($opts[CURLOPT_USERPWD]))
+            ($method==='PUT' && ($headers['content-type']??'')!==match(pathinfo($path,PATHINFO_EXTENSION)){'jpg'=>'image/jpeg','png'=>'image/png','webp'=>'image/webp'}) || isset($opts[CURLOPT_USERPWD]))
             throw new RuntimeException('Invalid signed request');
         $id=md5($url);
     }

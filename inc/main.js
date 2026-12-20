@@ -1,4 +1,4 @@
-/* TxtHarbor-build:1.6.3 */
+/* TxtHarbor-build:1.6.4 */
 /*
 * 程序名称：162100留言本（吧）
 * 程序编码：UTF-8
@@ -884,13 +884,51 @@ main.syncArchive = async function(form, options, deleted) {
         e.preventDefault();
         const dialog=document.createElement('dialog');
         dialog.className='photo-viewer';
-        dialog.innerHTML='<button type="button" aria-label="关闭大图">×</button><img alt="加载大图中…">';
-        const img=dialog.querySelector('img');
-        img.onerror=()=>img.alt='加载失败，图片可能已失效';
-        img.src=a.href;
-        dialog.onclick=()=>dialog.close();
-        dialog.onclose=()=>dialog.remove();
+        dialog.setAttribute('aria-label','图片预览');
+        dialog.innerHTML='<div class="photo-tools"><span role="status">正在加载…</span>'+
+            '<a class="photo-download" download hidden><svg class="th-icon" viewBox="0 0 24 24" aria-hidden="true">'+
+            '<path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg><span></span></a>'+
+            '<button type="button" aria-label="关闭大图" autofocus>×</button></div><img hidden alt="留言大图">';
+        const img=dialog.querySelector('img'), download=dialog.querySelector('.photo-download');
+        const status=dialog.querySelector('[role=status]'), cancel=new AbortController();
+        let preview;
+        dialog.onclick=event=>{
+            if (event.target===dialog || event.target===img || event.target.closest('button')) dialog.close();
+        };
+        dialog.onclose=()=>{
+            cancel.abort();
+            if (preview) URL.revokeObjectURL(preview);
+            dialog.remove();
+        };
         document.body.append(dialog);dialog.showModal();
+        async function showPhoto() {
+            try {
+                const url=new URL(a.href);
+                const response=await fetch(url,{credentials:'same-origin',redirect:'error',signal:cancel.signal});
+                if (response.status===429) throw new Error('读取额度已用完');
+                if (!response.ok || !response.headers.get('Content-Type')?.startsWith('image/webp'))
+                    throw new Error('图片已失效或无权查看');
+                const blob=await response.blob();
+                if (!dialog.open) return;
+                preview=URL.createObjectURL(blob);
+                img.src=preview;
+                img.hidden=false;
+                img.onerror=()=>{img.hidden=true;status.textContent='预览加载失败';};
+                const original=response.headers.get('X-Photo-Variant')==='original';
+                const format=response.headers.get('X-Photo-Format')?.toUpperCase();
+                const bytes=Number(response.headers.get('X-Photo-Bytes'));
+                const size=bytes>=1048576?(bytes/1048576).toFixed(1)+' MB':Math.ceil(bytes/1024)+' KB';
+                status.textContent=[format,bytes>0?size:''].filter(Boolean).join(' · ');
+                url.searchParams.set('media','download');
+                download.href=url.href;
+                download.querySelector('span').textContent=original?'下载原图':'下载大图';
+                if (!original) download.title='旧图片只保存了 WebP 大图';
+                download.hidden=false;
+            } catch (error) {
+                if (dialog.open) status.textContent=error instanceof TypeError?'加载失败，请重试':error.message;
+            }
+        }
+        showPhoto();
     });
     document.addEventListener('DOMContentLoaded',()=>{
         document.querySelectorAll('.photo-picker').forEach(uploader);
