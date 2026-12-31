@@ -34,7 +34,7 @@ if (isset($_GET['media'])) {
             th_photo_reply(['ok'=>false,'message'=>'请在本站管理页操作'],403);
         th_photo_reply(['ok'=>true,'csrf'=>text_v2_delete_token(),'settingsProof'=>th_photo_proof()]);
     }
-    if (!in_array($_GET['media'],['test','verify','save','move','clean','sweep','library','audit','inspect','reconcile','resolve'],true))
+    if (!in_array($_GET['media'],['test','verify','save','move','clean','sweep','library','audit','reindex','inspect','reconcile','resolve'],true))
         th_photo_reply(['ok'=>false,'message'=>'无效的设置操作'],400);
     th_photo_endpoint($web);
 }
@@ -236,7 +236,7 @@ th_num('WebP 质量（50–95）','quality',$photos['quality'],50,95);
 <section class="prefs library" data-section="library" hidden>
 <div class="pref-row"><strong data-inventory>图片管理</strong><select data-filter aria-label="筛选存储"><option value="">全部存储</option>
 <?php foreach(TH_CLOUDS as $key=>$name): ?><option value="<?= $key ?>"><?= $name ?></option><?php endforeach; ?></select></div>
-<div class="library-actions"><button type="button" data-audit>检查留言引用</button><button type="button" data-inspect-page>核验本页云端文件</button><button type="button" data-clean>重试清理</button></div>
+<div class="library-actions"><button type="button" data-audit>检查留言引用</button><button type="button" data-inspect-page>核验本页云端文件</button><button type="button" data-clean>重试清理</button><button type="button" data-reindex>优化旧图索引</button></div>
 <small>引用检查在本站完成。预览与云端核验会消耗读取额度。时间为北京时间。</small>
 <output aria-live="polite"></output>
 <div data-audit-result></div><div data-manual></div><div data-photos></div>

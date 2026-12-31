@@ -1042,6 +1042,9 @@ main.syncArchive = async function(form, options, deleted) {
                 }
             });
         };
+        get('[data-reindex]').onclick=()=>run(async send=>{
+            const result=await send('reindex');describe(result.message);
+        });
         get('[data-clean]').onclick=()=>run(async send=>{
             let r;
             do {r=await send('clean');} while (r.more);

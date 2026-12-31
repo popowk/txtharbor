@@ -284,7 +284,8 @@ run().catch(err=>{ console.error(err); process.exitCode=1; });
 
 
 async function checkPhotos(browser,errors) {
-  const page=await browser.newPage({baseURL,viewport:{width:390,height:850}});
+  const context=await browser.newContext({baseURL,viewport:{width:390,height:850}});
+  const page=await context.newPage();
   const guest=await browser.newPage({baseURL});
   page.setDefaultTimeout(6500);guest.setDefaultTimeout(5000);
   page.on('pageerror',e=>errors.push(e.message));
@@ -437,7 +438,12 @@ async function checkPhotos(browser,errors) {
   await guest.getByRole('button',{name:'放大',exact:true}).click();
   assert.ok(await guest.locator('.photo-stage.zoomed').isVisible());
   await guest.getByRole('button',{name:'还原缩放'}).click();
-  await guest.keyboard.press('ArrowLeft');
+  const rect=await guest.locator('.photo-stage').boundingBox();
+  await guest.mouse.move(rect.x+35,rect.y+40);
+  await guest.mouse.down();
+  await guest.mouse.move(rect.x+180,rect.y+40,{steps:4});
+  await guest.mouse.up();
+  await guest.locator('.photo-nav').getByText('1 / 3').waitFor();
   await originalLink.waitFor();
   const [archive]=await Promise.all([guest.waitForEvent('download'),guest.locator('.photo-all').click()]);
   assert.equal(archive.suggestedFilename(),'TxtHarbor-images.zip');
@@ -491,7 +497,12 @@ async function checkPhotos(browser,errors) {
   await page.waitForFunction(()=>document.querySelector('.library>output').textContent.includes('残留 0 张'));
   await page.locator('[data-photos] article button').first().click();
   await page.waitForFunction(()=>document.querySelector('[data-photos] article output').textContent==='云端文件正常');
-  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.locator('[data-reindex]').click();
+  await page.waitForFunction(()=>document.querySelector('.library>output').textContent.includes('已优化 1 条'));
+  for (const width of [1200,390,320]) {
+    await page.setViewportSize({width,height:740});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  }
   await page.locator('[data-panel=site]').click();
   await page.locator('#runtime-check summary').click();
   await page.locator('[data-runtime]').click();

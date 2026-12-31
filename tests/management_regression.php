@@ -2,7 +2,7 @@
 /** Exercise the real form handlers in disposable site copies, one action per process. */
 if (PHP_SAPI !== 'cli') exit;
 if (!isset($argv[1])) {
-    foreach (['chk','reply','area_to','del','stale','invalid_token','set'] as $case) {
+    foreach (['chk','reply','area_to','del','stale','invalid_token','set','remove_unused','remove_used'] as $case) {
         passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__FILE__).' '.$case, $status);
         if ($status !== 0) exit(1);
     }
@@ -23,6 +23,7 @@ require 'config.php';
 require 'inc/entries.php';
 require 'inc/admin_auth.php';
 $web['subarea'] = ['留言','测试'];
+if (str_starts_with($case,'remove_')) $web['subarea']=[0=>'留言',1=>'测试',2=>'其他'];
 $_SERVER['DOCUMENT_ROOT']=$base;
 $_SERVER['REQUEST_METHOD']='POST';
 $token = bin2hex(random_bytes(32));
@@ -43,10 +44,19 @@ $_POST = ['act'=>$case,'delete_token'=>text_v2_delete_token(),'id'=>[$first],
     'area_to'=>'0','reply_id'=>$first,'content'=>'管理回复'];
 if ($case==='stale') { $_POST['act']='del'; $_POST['id'][]=str_repeat('e',24); }
 if ($case==='invalid_token') { $_POST['act']='del'; $_POST['delete_token']='invalid'; }
-if ($case==='set') $_POST += ['order'=>'2','password'=>'','time_pos'=>'8','pagesize'=>'10',
+if (str_starts_with($case,'remove_')) $_POST['act']='set';
+if ($_POST['act']==='set') $_POST += ['order'=>'2','password'=>'','time_pos'=>'8','pagesize'=>'10',
     'sitename'=>"It's fine",'sitefirm'=>'','site_close'=>'0','category_version'=>hash('sha256',serialize($web['subarea'])),'subarea'=>['notes','测试'],'min_size'=>'1',
     'subj_size'=>'100','maxheight_size'=>'400','day_size'=>'10','review'=>'0',
     'imcode_close'=>'1','ip_open'=>'0','subj_open'=>'10'];
+if ($case==='remove_unused') {
+    // Use nonconsecutive categories, with id 1 unused and a record still in 2.
+    $_POST['subarea']=[0=>'留言',2=>'其他'];
+    $records[0]=str_replace('|1|first','|2|first',$records[0]);
+    file_put_contents('data/file.php',$head.implode('',$records));
+    $initial=th_entries_scan();$first=$initial[0]['id'];
+}
+if ($case==='remove_used') $_POST['subarea']=[0=>'留言',2=>'其他'];
 ob_start();
 register_shutdown_function(function() use ($base,$case,$initial,$first,$index,$head,$records) {
     $output = ob_get_clean();
@@ -58,6 +68,9 @@ register_shutdown_function(function() use ($base,$case,$initial,$first,$index,$h
         case 'area_to': $ok = $ok && $rows[0]['area']==='0' && $rows[0]['ip']==='2001:db8::1'; break;
         case 'del': $ok = count($rows)===1 && $rows[0]['id']===$initial[1]['id']
             && file_get_contents('data/space.txt')===substr($index,0,INDEX_WIDTH); break;
+        case 'remove_used': $ok=$ok && str_contains($output,'此分类仍有留言')
+            && file_get_contents('config.php')===file_get_contents(__DIR__.'/../config.example.php');break;
+        case 'remove_unused': $ok=$ok && $rows[0]['area']==='2' && str_contains(file_get_contents('config.php'),"2 => '其他'");break;
         case 'set': $ok = $ok && strpos(file_get_contents('config.php'), "\$web['order']    = 2;")!==false; break;
         case 'stale':
         case 'invalid_token':

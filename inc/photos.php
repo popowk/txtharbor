@@ -606,8 +606,32 @@ function th_photo_inventory($s,$input) {
     }
     return compact('list','count','page','pages','manual')+['waiting'=>count($s['trash'])];
 }
+// Upgrade legacy lookup hints on demand. Only sidecar metadata is updated.
+function th_photo_reindex() {
+    $lock=@fopen(dirname(th_photo_path()).'/.th-write.lock','c');
+    if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new RuntimeException('留言正在保存，请稍后重试');
+    try {
+        $s=th_photo_read(); $targets=[]; $slots=[];
+        foreach ($s['files'] as $file) if ($file['entry']!=='') $targets[$file['entry']]=true;
+        unset($s);
+        if ($targets) {
+            foreach (th_entries_iter(null,$targets,true,null,true) as $entry)
+                $slots[$entry['id']]=$entry['loc'].'|'.$entry['len'];
+            if ($slots) th_metadata_update(function($meta)use($slots){
+                foreach ($slots as $id=>$slot) $meta[$id]['slot']=$slot;
+                return $meta;
+            });
+        }
+        th_photo_update(function(&$state){$state['lookup_version']=1;});
+        return count($slots);
+    } finally {fclose($lock);}
+}
 function th_photo_manage($action,$s,$input) {
     if ($action==='library') th_photo_reply(['ok'=>true]+th_photo_inventory($s,$input));
+    if ($action==='reindex') {
+        $entries=th_photo_reindex();
+        th_photo_reply(['ok'=>true,'message'=>'已优化 '.$entries.' 条带图留言的索引']);
+    }
     if ($action==='audit') {
         $audit=th_photo_audit($s);
         th_photo_reply(['ok'=>true,'missing'=>$audit['missing'],'unused'=>count($audit['unused']),
