@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.6.4 */
+/* TxtHarbor-build:1.6.5 */
 
 /*
 * 程序名称：162100留言本（吧）
@@ -441,7 +441,7 @@ if ($_POST['act'] === 'write') :
 	}
 	
     $selected_area = isset($_POST['posttype']) && is_scalar($_POST['posttype']) ? abs((int)$_POST['posttype']) : 0;
-    $posttype = isset($web['subarea'][$selected_area]) ? $selected_area : 0;
+    $posttype = isset($web['subarea'][$selected_area]) ? $selected_area : (int)array_key_first($web['subarea']);
 
 	$subj = isset($_POST['subject']) && is_string($_POST['subject']) ? $_POST['subject'] : '';
     if ($subj !== '') {
@@ -532,8 +532,8 @@ if ($_POST['act'] === 'write') :
     try {
         // The metadata sidecar is an explicit part of this transaction: never expose a
         // password-protected or expiring entry before its access restrictions exist.
-        th_metadata_update(function ($all) use ($new_id, $expiration, $password_digest) {
-            $all[$new_id] = array('expires_at'=>$expiration,
+        th_metadata_update(function ($all) use ($new_id, $expiration, $password_digest, $loc, $strlen) {
+            $all[$new_id] = array('slot'=>$loc.'|'.$strlen,'expires_at'=>$expiration,
                 'pinned'=>false,
                 'password_hash'=>$password_digest);
             return $all;
@@ -653,6 +653,8 @@ elseif (in_array($_POST['act'], array('chk','area_to','del','reply'), true)) :
 
     // Only recycle slots after the corresponding index records are removed.
     $th_deleted_ids = array_keys($selected);
+    try { th_photo_mark_detach($th_deleted_ids); }
+    catch(Throwable $e) { management_finish(false,'无法登记图片清理任务，留言未删除，请检查 data 目录',503); }
     $ADD_SPA = array();
     $index = @fopen('data/index.txt', 'rb+');
     if (!$index || !f_lock($index)) management_finish(false, '无法锁定索引', 503);
@@ -766,20 +768,42 @@ $web[\'pagesize\'] = '.(is_numeric($_POST['pagesize']) && $_POST['pagesize'] > 0
 //排序方式 1倒序 2正序
 $web[\'order\']    = '.((int)($_POST['order'] ?? 1) === 2 ? 2 : 1).';
 ';
-	$area_new = array();
-	$key = 0;
-	$_POST['subarea'] = array_unique(array_filter((array)($_POST['subarea']??[]),static fn($v)=>is_string($v) && trim($v)!==''));
-	$area_n = count($_POST['subarea']);
-	if ($area_n > 0) {
-		if ($area_n > 10) {
-			die('<script> main.addSubmitSafe_(\'i\', \'目前留言分类最多限量10个。想增加分类建设请等待以后版本\'); </script>
-		目前留言分类最多限量10个。想增加分类建设请等待以后版本</body></html>');
-		}
-		foreach ($_POST['subarea'] as $s) {
-			if (text_v2_problem($s,30,'留言分类')!=='') management_finish(false,'分类名最多 30 字',422);
-			$area_new[$key++] = text_filter($s);
-		}
-	}
+    // Category numbers are persisted in the legacy record. Never renumber survivors.
+    $categoryLock=@fopen('data/.th-write.lock','c');
+    if (!$categoryLock || !flock($categoryLock,LOCK_EX)) management_finish(false,'无法锁定分类，请重试',503);
+    if (!is_string($_POST['category_version']??null) ||
+        !hash_equals(hash('sha256',serialize($web['subarea'])),$_POST['category_version']))
+        management_finish(false,'分类或页面版本已变化，请刷新设置页再保存',409);
+    $area_new=[];
+    $old=$web['subarea'];
+    $used=[];
+    $kept=(array)($_POST['subarea']??[]);
+    $new=(array)($_POST['add_area']??[]);
+    if (array_diff_key($old,$kept) || $new) {
+        try {
+            if (is_file('data/index.txt') && filesize('data/index.txt')) {
+                foreach (th_entries_iter(null,null,true,null,true) as $row) $used[(int)$row['area']]=true;
+            }
+        } catch(Throwable $error){management_finish(false,'留言索引无法读取，未修改分类',503);}
+        if (array_intersect_key(array_diff_key($old,$kept),$used))
+            management_finish(false,'此分类仍有留言，请在留言管理中先更改这些留言的分类',422);
+    }
+    foreach ($kept as $key=>$name) {
+        if (!isset($old[$key])) management_finish(false,'分类已变更，请刷新重试',409);
+        $area_new[$key]=$name;
+    }
+    foreach ($new as $name) {
+        if (is_string($name) && trim($name)==='') continue;
+        $free=array_diff(range(0,9),array_keys($area_new),array_keys($used));
+        if (!$free) management_finish(false,'没有可用分类编号，请先迁移原分类的留言',422);
+        $area_new[reset($free)]=$name;
+    }
+    foreach ($area_new as $key=>$name) {
+        if (!is_string($name) || text_v2_problem(trim($name),30,'留言分类')!=='')
+            management_finish(false,'分类名请填写 1 至 30 字，删除请点 ×',422);
+        $area_new[$key]=text_filter(trim($name));
+    }
+    if (count(array_unique($area_new))!==count($area_new)) management_finish(false,'分类名称不能重复',422);
 	$text .= '
 //留言分类
 $web[\'subarea\'] = '.var_export($area_new, true).';

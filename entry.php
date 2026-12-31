@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.6.4 */
+/* TxtHarbor-build:1.6.5 */
 /** Single stable-link view and authorized edit/update entry point. */
 header('Content-Type: text/html; charset=UTF-8');
 header('Cache-Control: private, no-store, no-cache, must-revalidate, max-age=0');
@@ -119,10 +119,17 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                     $writeLock=@fopen(__DIR__.'/data/.th-write.lock','c');
                     if (!$writeLock || !flock($writeLock,LOCK_EX)) throw new RuntimeException('留言忙，请稍后重试');
                     $current=th_entry_find($entry['id']);
-                    if (!$current || $current['content']!==$entry['content']) throw new RuntimeException('留言已变化，请刷新后重试');
+                    if (!$current || !is_string($_POST['revision']??null) ||
+                        !hash_equals(th_entry_revision($current),$_POST['revision']) ||
+                        th_entry_revision($current)!==th_entry_revision($entry)) {
+                        throw new UnexpectedValueException('其他页面已修改这条留言。已保留你的输入，请在新标签查看最新内容后再合并。');
+                    }
+                    $removed=array_diff(th_photo_ids($current['content']),th_photo_ids($body));
+                    if ($removed) th_photo_mark_detach([$entry['id']]);
                     th_photo_bind($body,$entry['id'],$current['content']);
                     th_metadata_update(function($all)use($entry,$subject,$body,$expiration,$mode,$newhash){
                         $record=isset($all[$entry['id']])&&is_array($all[$entry['id']])?$all[$entry['id']]:array();
+                        $record['slot']=$entry['loc'].'|'.$entry['len'];
                         $record['subject']=$subject;$record['content']=$body;
                         $record['edited_at']=time();$record['pinned']=!empty($_POST['pinned']);$record['expires_at']=$expiration;
                         if($mode==='set')$record['password_hash']=$newhash;
@@ -130,12 +137,12 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                         $all[$entry['id']]=$record;return $all;
                     });
                     $GLOBALS['th_photo_committed']=true;
-                    if (array_diff(th_photo_ids($current['content']),th_photo_ids($body))) {
+                    if ($removed) {
                         try { th_photo_detach([$entry['id']=>true],th_photo_ids($body)); }
                         catch(Throwable $ignore) { error_log('TxtHarbor: could not queue detached photos'); }
                     }
                     fclose($writeLock);
-                    th_photo_background(!empty(array_diff(th_photo_ids($current['content']),th_photo_ids($body))));
+                    th_photo_background((bool)$removed);
                     if ($mode==='set' && is_string($newhash) && $newhash!=='') {
                         try { th_share_remember($entry['id'],$new_password,$newhash); }
                         catch(Throwable $e) { error_log('TxtHarbor share session: '.$e->getMessage()); }
@@ -148,7 +155,8 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
                         exit;
                     }
                     header('Location: entry.php?id='.$entry['id'].'&saved=1',true,303);exit;
-                }catch(Throwable $e){$error='保存失败：'.$e->getMessage();http_response_code(500);}
+                }catch(UnexpectedValueException $e){$error=$e->getMessage();http_response_code(409);}
+                catch(Throwable $e){$error='保存失败：'.$e->getMessage();http_response_code(500);}
             }
         }
     } else {$error='没有权限执行此操作';http_response_code(403);}
@@ -174,6 +182,7 @@ $update_active=isset($_GET['saved'])&&!empty($_GET['saved']);
 <?php if($error!==''): ?><div class="body entry-alert"><?php echo text_v2_html($error); ?></div><?php elseif($update_active): ?><div class="body entry-success">修改已保存</div><?php endif; ?>
 <?php if($is_edit): ?>
 <form method="post" class="body rounded entry-settings" action="entry.php?id=<?php echo $entry['id']; ?>&amp;edit=1" accept-charset="UTF-8" onsubmit="return main.saveEntrySettings(event,this);">
+<input type="hidden" name="revision" value="<?= th_entry_revision($entry) ?>">
 <input type="hidden" name="action" value="save"><input type="hidden" name="csrf" value="<?php echo text_v2_html($csrf); ?>">
 <label>标题<input name="subject" class="modern-input" maxlength="<?php echo SUBJ_SIZE; ?>" value="<?php echo text_v2_html($entry['subject']); ?>"></label>
 <label>正文（保留 Markdown 原文，最多 <?php echo (int) WORD_SIZE; ?> 字符）<textarea name="content" rows="15" class="modern-input" required><?php echo text_v2_html($entry['content']); ?></textarea></label>

@@ -284,7 +284,8 @@ run().catch(err=>{ console.error(err); process.exitCode=1; });
 
 
 async function checkPhotos(browser,errors) {
-  const page=await browser.newPage({baseURL,viewport:{width:390,height:850}});
+  const context=await browser.newContext({baseURL,viewport:{width:390,height:850}});
+  const page=await context.newPage();
   const guest=await browser.newPage({baseURL});
   page.setDefaultTimeout(6500);guest.setDefaultTimeout(5000);
   page.on('pageerror',e=>errors.push(e.message));
@@ -355,24 +356,43 @@ async function checkPhotos(browser,errors) {
   const input=page.locator('.photo-picker input');
   const png=await page.locator('h1').screenshot();
   const file={name:'截图.png',mimeType:'image/png',buffer:png};
+  const publish=page.locator('button[type=submit]');
+  const content=page.locator('#content');
+  let uploads=0;
+  page.on('request',r=>{if(r.url().endsWith('media=upload'))uploads++;});
+  await input.setInputFiles([file,file]);
+  await page.waitForFunction(()=>document.querySelectorAll('.photo-row').length===2);
+  const refs=async()=>[...(await content.inputValue()).matchAll(/th-local:([a-f0-9]+)/g)].map(m=>m[1]);
+  const order=await refs();
+  await page.locator('.photo-earlier').last().click();
+  assert.deepEqual(await refs(),order.reverse());
+  await page.locator('.photo-remove').last().click();
+  assert.equal((await refs()).length,1);
+  await page.locator('#subject').fill('本地测试');
+  await page.locator('#publish-access-password').fill('never-save');
+  await page.waitForFunction(()=>document.querySelector('.draft-bar small')?.textContent.includes('已存本机'));
+  await page.reload();
+  await page.locator('.draft-bar').getByText('恢复',{exact:true}).click();
+  assert.equal(await page.locator('#subject').inputValue(),'本地测试');
+  assert.equal(await page.locator('#publish-access-password').inputValue(),'');
+  assert.ok(await page.locator('.photo-row img').evaluate(img=>img.src.startsWith('blob:')));
+  assert.equal(uploads,0);
+  assert.equal(fs.readdirSync(path.join(root,'fake-bucket')).length,0);
+  await page.locator('#subject').fill('');
+  await page.locator('#publish-access-password').fill('z9y7');
+  console.log('PASS: local-only IndexedDB draft, image order, password omission and manual restore');
+  await page.locator('.photo-remove').click();
   await input.setInputFiles({...file,buffer:Buffer.from('invalid file')});
+  await publish.click();
   await page.waitForSelector('.photo-retry:visible');
   await page.locator('.photo-remove').click();
-  let failNext=true;
-  await page.route('**/run.php?media=upload',route=>{
+  let failNext=true, cancelNext=true;
+  await page.route('**/run.php?media=upload',async route=>{
+    if(cancelNext) {cancelNext=false;await new Promise(r=>setTimeout(r,800));return route.abort().catch(()=>{});}
     if (failNext) {failNext=false;return route.abort('failed');}
     return route.continue();
   });
   await input.setInputFiles(file);
-  await page.locator('.photo-retry:visible').click();
-  await page.waitForSelector('.photo-row .photo-remove:enabled');
-  assert.ok((await page.locator('#content').inputValue()).includes('(th:'));
-  await page.locator('.photo-remove').click();
-  await input.setInputFiles([file,file]);
-  await page.waitForFunction(()=>document.querySelectorAll('.photo-row:not(.failed) .photo-remove:enabled').length===2);
-  await page.locator('.photo-remove').last().click();
-  const content=page.locator('#content');
-  assert.equal((await content.inputValue()).match(/!\[图片\]/g).length,1);
   for (const event of ['paste','drop']) {
     await content.evaluate((el,[event,data])=>{
       const dt=new DataTransfer();
@@ -381,11 +401,15 @@ async function checkPhotos(browser,errors) {
     },[event,png.toString('base64')]);
   }
   await page.waitForFunction(()=>document.querySelectorAll('.photo-row .photo-remove:enabled').length===3);
-  await page.locator('#publish-access-password').fill('z9y7');
-  const [published]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('/run.php') && r.request().method()==='POST'),page.locator('button[type=submit]').click()]);
+  await publish.click();await page.locator('.photo-cancel:visible').click();
+  await page.waitForFunction(()=>document.querySelector('.photo-row.failed span')?.textContent.includes('取消'));
+  await page.locator('.photo-retry:visible').click();
+  await page.waitForFunction(()=>document.querySelector('.photo-row.failed span')?.textContent.includes('连接中断'));
+  const [published]=await Promise.all([page.waitForResponse(r=>r.url().endsWith('/run.php') && r.request().method()==='POST'),page.locator('.photo-retry:visible').click()]);
   const reply=await published.json();
   assert.ok(reply.ok,reply.message);
   await page.waitForURL(/focus=/);
+  assert.equal(fs.readdirSync(path.join(root,'fake-bucket')).length,9);
   const link=page.locator('.photo-open').first();
   const image=await link.getAttribute('href');
   const downloadPath='/'+image.replace('media=view','media=download');
@@ -409,6 +433,27 @@ async function checkPhotos(browser,errors) {
   assert.match(actual.suggestedFilename(),/^TxtHarbor-[0-9a-f]{12}-original\.png$/);
   assert.ok(fs.readFileSync(await actual.path()).equals(png));
   assert.ok(await originalLink.isVisible());
+  await guest.keyboard.press('ArrowRight');
+  await guest.locator('.photo-nav').getByText('2 / 3').waitFor();
+  await originalLink.waitFor();
+  await guest.getByRole('button',{name:'放大',exact:true}).click();
+  assert.ok(await guest.locator('.photo-stage.zoomed').isVisible());
+  await guest.getByRole('button',{name:'还原缩放'}).click();
+  const rect=await guest.locator('.photo-stage').boundingBox();
+  await guest.mouse.move(rect.x+35,rect.y+40);
+  await guest.mouse.down();
+  await guest.mouse.move(rect.x+180,rect.y+40,{steps:4});
+  await guest.mouse.up();
+  await guest.locator('.photo-nav').getByText('1 / 3').waitFor();
+  await originalLink.waitFor();
+  const [archive]=await Promise.all([guest.waitForEvent('download'),guest.locator('.photo-all').click()]);
+  assert.equal(archive.suggestedFilename(),'TxtHarbor-images.zip');
+  const zipPath=await archive.path();
+  const exec=require('node:child_process').execFileSync;
+  exec('unzip',['-tq',zipPath]);
+  assert.equal(exec('unzip',['-Z1',zipPath],{encoding:'utf8'}).trim().split('\n').length,3);
+  assert.ok(exec('unzip',['-p',zipPath]).equals(Buffer.concat([png,png,png])));
+  console.log('PASS: gallery navigation, zoom and ZIP of three byte-identical files');
   const download=await guest.request.get(downloadPath+'&small=1');
   assert.equal(download.headers()['content-type'],'image/png');
   assert.match(download.headers()['content-disposition'],/^attachment;/);
@@ -443,13 +488,49 @@ async function checkPhotos(browser,errors) {
   assert.equal((await page.request.get('/'+image)).status(),200);
   fs.writeFileSync(metaPath,metaText);
   console.log('PASS: upload retry and expiry revoke direct guest access but retain admin access');
+  await page.goto('/write.php');
+  await page.waitForTimeout(350);
+  assert.equal(await page.locator('.draft-bar button').count(),0);
+  await page.goto('/admin.php#library');
+  await page.waitForSelector('[data-photos] article');
+  assert.equal(await page.locator('[data-photos] article').count(),3);
+  await page.locator('[data-audit]').click();
+  await page.waitForFunction(()=>document.querySelector('.library>output').textContent.includes('残留 0 张'));
+  await page.locator('[data-photos] article button').first().click();
+  await page.waitForFunction(()=>document.querySelector('[data-photos] article output').textContent==='云端文件正常');
+  await page.locator('[data-reindex]').click();
+  await page.waitForFunction(()=>document.querySelector('.library>output').textContent.includes('已优化 1 条'));
+  for (const width of [1200,390,320]) {
+    await page.setViewportSize({width,height:740});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  }
+  await page.locator('[data-panel=site]').click();
+  await page.locator('#runtime-check summary').click();
+  await page.locator('[data-runtime]').click();
+  await page.waitForFunction(()=>document.querySelector('[data-check-message]').textContent.includes('禁止缓存'));
+  console.log('PASS: successful publish clears local draft, inventory, local audit, metered cloud check and runtime status');
   await page.goto('/'+reply.share_url+'&edit=1');
+  const stale=await page.context().newPage();
+  await stale.goto('/'+reply.share_url+'&edit=1');
+  await stale.locator('[name=subject]').fill('旧标签标题');
+  await page.locator('[name=subject]').fill('新版标题');
+  await page.locator('button[type=submit]').click();
+  await page.waitForURL(/saved=1/);
+  const [conflict]=await Promise.all([stale.waitForResponse(r=>r.url().includes('entry.php') && r.request().method()==='POST'),stale.locator('button[type=submit]').click()]);
+  assert.equal(conflict.status(),409);
+  assert.equal(await stale.locator('[name=subject]').inputValue(),'旧标签标题');
+  assert.equal((await guest.request.get(downloadPath)).status(),200);
+  await stale.close();
+  await page.goto('/'+reply.share_url+'&edit=1');
+  assert.equal(await page.locator('[name=subject]').inputValue(),'新版标题');
+  console.log('PASS: two tabs cannot silently overwrite an edit or delete its attachments');
   assert.equal(await page.locator('.photo-remove').count(),3);
   await page.locator('.photo-remove').first().click();
   await page.locator('button[type=submit]').click();
   await page.waitForURL(/saved=1/);
   assert.equal((await guest.request.get('/'+image)).status(),404);
   assert.equal((await guest.request.get(downloadPath)).status(),404);
+  assert.equal(fs.readdirSync(path.join(root,'fake-bucket')).length,6);
   const next=await page.locator('.photo-open').first().getAttribute('href');
   assert.equal((await guest.request.get('/'+next)).status(),200);
   page.on('dialog',d=>d.accept());
@@ -460,9 +541,12 @@ async function checkPhotos(browser,errors) {
   assert.equal((await guest.request.get('/'+next.replace('media=view','media=download'))).status(),404);
   const index=JSON.parse(fs.readFileSync(path.join(root,'data/cloud_photos.php'),'utf8').split('\n')[1]);
   assert.equal(Object.keys(index.trash).length,0);
-  assert.equal(Object.keys(index.files).length,2);
-  assert.ok(Object.values(index.files).every(f=>f.entry===''));
-  assert.equal(fs.readdirSync(path.join(root,'fake-bucket')).length,6);
+  // Files removed during composition were never uploaded. The three published
+  // images have now been removed by one edit and one message deletion.
+  assert.equal(Object.keys(index.files).length,0);
+  assert.equal(Object.keys(index.pending).length,0);
+  assert.equal(Object.keys(index.detaching||{}).length,0);
+  assert.equal(fs.readdirSync(path.join(root,'fake-bucket')).length,0);
   console.log('PASS: compact cloud settings, secret masking, private image-only publishing, clipboard, drop, removal, unlock and deletion');
   await guest.context().close();await page.context().close();
 }

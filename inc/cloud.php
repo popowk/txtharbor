@@ -76,10 +76,14 @@ function th_cloud_http($method,$url,$body=null,$opts=[]) {
     return $out;
 }
 function th_cloud_request($p,$c,$method,$obj,$bytes=null) {
+    th_meter_charge($p,$c,$method,$obj);
+    return th_cloud_transport($p,$c,$method,$obj,$bytes);
+}
+// The multi-file writer books all PUTs together before entering this transport.
+function th_cloud_transport($p,$c,$method,$obj,$bytes=null) {
     th_cloud_validate($p,$c);
     $path=$obj['path'];
     $mime=th_cloud_type($path);
-    th_meter_charge($p,$c,$method,$obj);
     if ($p==='imagekit') {
         $auth=[CURLOPT_USERPWD=>$c['secret'].':',CURLOPT_HTTPAUTH=>CURLAUTH_BASIC];
         if ($method==='PUT') {
@@ -120,18 +124,26 @@ function th_cloud_image($p,$c,$obj) {
 }
 function th_cloud_check($p,$c,$limit=null) {
     th_photo_requirements($p);
+    th_photo_recover_pending();
     $im=imagecreatetruecolor(4,4);
     $data=th_photo_webp($im,4);
     $id=bin2hex(random_bytes(16));
     $path='txtharbor/'.$id.'.webp';
-    th_photo_update(function(&$s)use($id,$p,$data,$limit){
+    th_photo_update(function(&$s)use($id,$p,$c,$data,$limit,$path){
         if ($limit!==null && th_photo_stats($s,$p)['bytes']+strlen($data)>$limit*1000000)
             throw new ThPhotoQuota('测试图片超过本站容量上限');
         th_photo_reserve($s,$p,$id,strlen($data),false);
+        $s['pending'][$id]['space']=th_photo_space($p,$c);
+        $s['pending'][$id]['objects']=['full'=>['path'=>$path]];
+        if ($p==='imagekit') $s['pending'][$id]['inflight']=$path;
     });
     $obj=null;
     try {
         $obj=th_cloud_request($p,$c,'PUT',['path'=>$path],$data);
+        if ($p==='imagekit') th_photo_update(function(&$s)use($id,$obj) {
+            $s['pending'][$id]['objects']['full']=$obj;
+            unset($s['pending'][$id]['inflight']);
+        });
         $read=th_cloud_image($p,$c,$obj);
         if ($read!==$data) throw new RuntimeException('图片回读校验失败');
     } finally {
@@ -143,11 +155,12 @@ function th_cloud_check($p,$c,$limit=null) {
                 if ($obj) {
                     $record=$s['pending'][$id];
                     $record['objects']=[$obj];
-                    if (($s['accounts'][$p]??null)===$c) th_photo_retire($s,$record);
+                    if (isset($s['accounts'][$p]) && th_photo_space($p,$s['accounts'][$p])===th_photo_space($p,$c)) th_photo_retire($s,$record);
                     else {
                         // Do not save unverified credentials or delete from an unrelated bucket.
                         error_log('TxtHarbor: manually remove test image '.$path.' from '.$p);
                         $s['pending'][$id]['manual']=$path;
+                        $s['pending'][$id]['objects']=[$obj];
                         return;
                     }
                 }

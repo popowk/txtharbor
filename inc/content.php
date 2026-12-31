@@ -75,6 +75,7 @@ function text_v2_reply($raw) {
     return text_v2_legacy($raw);
 }
 function text_v2_problem($value, $limit, $type) {
+    if (str_contains($value,'(th-local:')) return '存在尚未提交的本机图片，请重新选择图片后再提交';
     if (!text_v2_valid_utf8($value)) return '文本编码有误，请使用 UTF-8 提交';
     $n = text_v2_length($value);
     if (trim($value) === '' || $n < 1) return $type.'至少需要 1 个有效字符';
