@@ -44,7 +44,7 @@ $_POST = ['act'=>$case,'delete_token'=>text_v2_delete_token(),'id'=>[$first],
 if ($case==='stale') { $_POST['act']='del'; $_POST['id'][]=str_repeat('e',24); }
 if ($case==='invalid_token') { $_POST['act']='del'; $_POST['delete_token']='invalid'; }
 if ($case==='set') $_POST += ['order'=>'2','password'=>'','time_pos'=>'8','pagesize'=>'10',
-    'sitename'=>"It's fine",'sitefirm'=>'','site_close'=>'0','subarea'=>['notes'],'min_size'=>'1',
+    'sitename'=>"It's fine",'sitefirm'=>'','site_close'=>'0','category_version'=>hash('sha256',serialize($web['subarea'])),'subarea'=>['notes','测试'],'min_size'=>'1',
     'subj_size'=>'100','maxheight_size'=>'400','day_size'=>'10','review'=>'0',
     'imcode_close'=>'1','ip_open'=>'0','subj_open'=>'10'];
 ob_start();

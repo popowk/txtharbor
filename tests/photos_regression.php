@@ -150,3 +150,73 @@ file_put_contents(th_meter_path(),'bad');
 reject_photo(fn()=>th_cloud_check('r2',$keys),'unreadable meter fails closed');
 th_photo_detach(['kept'=>true]);
 verify_photo(th_photo_collect()===1 && !glob($base.'/fake-bucket/*'),'meter failure never blocks R2 cleanup');
+
+// v1.6.5 — exercise failures that happen between otherwise successful requests.
+unlink(th_meter_path());
+$seed(['writes'=>899998]);
+$before=th_photo_read();
+reject_photo(fn()=>th_photo_store('r2',$all,$owner),'two remaining writes cannot start a three-object R2 upload');
+verify_photo(!glob($base.'/fake-bucket/*') && th_photo_read()===$before &&
+    th_meter_totals(th_meter_read(),$today)['writes']===899998,'quota rejection leaves neither partial objects nor daily charges');
+$seed([]);
+$nonce=bin2hex(random_bytes(16));$objects=th_photo_objects($nonce,$all);
+th_photo_update(function(&$s)use($nonce,$objects){
+    $s['limits']['r2']=1;th_photo_reserve($s,'r2',$nonce,1000000,false);
+    $s['pending'][$nonce]['objects']=$objects;$s['pending'][$nonce]['at']-=3600;
+});
+th_cloud_request('r2',$keys,'PUT',$objects['small'],$all['small']);
+verify_photo(th_photo_due(th_photo_read()),'interrupted upload can trigger cleanup without another upload');
+reject_photo(fn()=>th_photo_store('r2',$all,$owner),'recovered objects still count until removed');
+verify_photo(th_photo_collect(10,true)===1 && !glob($base.'/fake-bucket/*') && !th_photo_read()['pending'],
+    'forced cleanup recovers a full bucket even after a refused reservation');
+$part=th_cloud_request('imagekit',$keys,'PUT',$objects['small'],$all['small']);
+th_photo_update(function(&$s)use($part,$nonce,$objects){
+    $s['pending'][$nonce]=['provider'=>'imagekit','size'=>234,'at'=>time()-1000,'objects'=>['small'=>$part,'full'=>$objects['full']]];
+});
+verify_photo(th_photo_collect()===1 && !glob($base.'/fake-bucket/*'),'interrupted ImageKit transfer deletes known file IDs');
+th_photo_update(function(&$s)use($nonce){$s['pending'][$nonce]=['provider'=>'imagekit','size'=>99,'at'=>time()-1000];});
+th_photo_collect(5,true);
+verify_photo(isset(th_photo_read()['pending'][$nonce]['manual']) && !th_photo_due(th_photo_read()),
+    'unidentified old reservations are reported for operator review, not silently dropped');
+th_photo_update(function(&$s){$s['pending']=[];});
+$pid=th_photo_store('r2',$all,$owner);
+$markdown='![图片](th:'.$pid.')';
+$content='1700000000|0|'.text_v2_pack('标题',$markdown).'| ';
+$slot='15|'.strlen($content);
+file_put_contents($base.'/data/file.php','<?php die(); ?>'.$content);
+file_put_contents($base.'/data/index.txt',str_pad($slot,15));
+$entry=th_entries_scan()[0];
+$eid=$entry['id'];
+th_photo_bind($markdown,$eid);$GLOBALS['th_photo_committed']=true;
+th_photo_mark_detach([$eid]);
+verify_photo(th_photo_collect()===0 && isset(th_photo_read()['files'][$pid]),'interrupted before index commit preserves referenced images');
+th_photo_mark_detach([$eid]);
+file_put_contents($base.'/data/index.txt','');clearstatcache();
+verify_photo(th_photo_collect()===1 && !glob($base.'/fake-bucket/*'),'interrupted after index commit recovers the detach job');
+$pid=th_photo_store('r2',$all,$owner);
+th_photo_bind('![](th:'.$pid.')',$eid);$GLOBALS['th_photo_committed']=true;
+$audit=th_photo_audit(th_photo_read());
+verify_photo(isset($audit['unused'][$pid]),'inventory detects old unreferenced attachments');
+reject_photo(fn()=>th_photo_reconcile('stale'),'audit cannot act on a changed result');
+th_photo_reconcile(hash('sha256',serialize($audit['unused'])));
+verify_photo(th_photo_collect()===1 && !glob($base.'/fake-bucket/*'),'explicit reconciliation cleans confirmed residual objects');
+file_put_contents($base.'/data/index.txt',str_pad($slot,15));clearstatcache();
+verify_photo(th_photo_audit(th_photo_read())['missing']===[$eid],'audit flags a missing attachment without deleting the message');
+$names=[];
+th_photo_update(function(&$s)use(&$names,$eid,$objects) {
+    for($i=0;$i<172;$i++) {
+        $id=bin2hex(random_bytes(16));$names[]=$id;
+        $s['files'][$id]=['id'=>$id,'entry'=>$eid,'size'=>500+$i,'provider'=>'r2','objects'=>$objects,'at'=>time()];
+    }
+});
+$s=th_photo_read();
+verify_photo(str_contains(file_get_contents(th_photo_path()),'"_seek"'),'large photo indexes include a lookup table');
+foreach ($names as $id) {
+    [$found,$accounts]=th_photo_lookup($id);
+    if ($found!==$s['files'][$id] || $accounts!==$s['accounts']) throw new RuntimeException('Incorrect photo lookup');
+}
+verify_photo(count(th_photo_inventory($s,['page'=>2])['list'])===12,'all indexed lookups match the original JSON and inventory is paged');
+verify_photo(th_entry_find($eid,[$eid=>['slot'=>$slot]])['id']===$eid,'live slot found and checked');
+file_put_contents($base.'/data/index.txt','');clearstatcache();
+verify_photo(th_entry_find($eid,[$eid=>['slot'=>$slot]])===null,'a stale locator cannot revive a deleted message');
+

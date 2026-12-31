@@ -1,4 +1,4 @@
-/* TxtHarbor-build:1.6.4 */
+/* TxtHarbor-build:1.6.5 */
 /* Light + dark visual system for TxtHarbor. Loaded after the existing layout stylesheet. */
 :root[data-theme="dark"] { color-scheme: dark; }
 :root[data-theme="light"] {
@@ -352,10 +352,10 @@
 .app-page .photo-open {display:inline-flex;max-width:100%;vertical-align:top;cursor:zoom-in}
 .app-page .photo-open img {height:148px;width:200px;max-width:100%;object-fit:contain;border-radius:10px;background:var(--panel-2)}
 .photo-original-note {flex-basis:100%}
-.app-page .photo-viewer {position:fixed;inset:0;margin:auto;padding:0;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);width:fit-content;min-width:min(310px,94vw);max-width:94vw;max-height:94vh;overflow:hidden;box-shadow:0 12px 60px #0004}
+.app-page .photo-viewer {position:fixed;inset:0;margin:auto;padding:0;border:1px solid var(--line);border-radius:14px;background:var(--panel);color:var(--ink);box-sizing:border-box;width:min(94vw,1100px);max-width:94vw;max-height:94vh;max-height:94dvh;overflow:hidden;box-shadow:0 12px 60px #0004}
 .photo-viewer::backdrop {background:rgba(4,10,20,.84)}
 .photo-viewer [hidden] {display:none!important}
-.photo-viewer img {display:block;margin:auto;max-width:94vw;max-height:calc(94vh - 60px);max-height:calc(94dvh - 60px);object-fit:contain;cursor:zoom-out}
+.photo-viewer img {display:block;margin:auto;max-width:100%;max-height:100%;object-fit:contain;user-select:none;pointer-events:none}
 .photo-tools {display:flex;align-items:center;gap:8px;min-height:54px;padding:0 10px 0 14px;background:var(--panel)}
 .photo-tools [role=status] {margin-right:auto;font-size:12px;line-height:1.5;color:var(--muted);font-variant-numeric:tabular-nums}
 .app-page .photo-tools .photo-download,.app-page .photo-tools button {display:inline-flex;align-items:center;justify-content:center;flex:none;height:36px;border:none;cursor:pointer;text-decoration:none}
@@ -378,3 +378,43 @@
 .admin-page .settings-shell form.prefs{padding:16px 20px}
 .admin-page .pref-footer a[hidden],.admin-page .pref-footer button[hidden]{display:none}
 @media(max-width:600px){.admin-page .settings-shell form.prefs{padding:12px}}
+
+/* Composer, gallery and admin tools */
+.draft-bar,.draft-bar>div>span,.photo-nav,.library-actions,.library [data-manual]>div{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.draft-bar{margin:7px 0;color:var(--muted);font-size:12px;justify-content:space-between}
+.draft-bar .tool-button{font-size:12px;min-height:28px;padding:4px 8px}
+.draft-bar>div>span{overflow-wrap:anywhere}
+.photo-row{min-width:0}
+.app-page .photo-row button{min-width:28px;min-height:32px;padding:3px}
+.app-page .photo-row button:disabled,.library button:disabled{opacity:.35;cursor:default}
+.photo-stage{height:min(72vh,calc(94vh - 112px));height:min(72dvh,calc(94dvh - 112px));background:#090d14;overflow:hidden;display:flex;align-items:center;justify-content:center;touch-action:none;cursor:zoom-in}
+.photo-stage.zoomed{cursor:grab}
+.photo-nav{box-sizing:border-box;justify-content:center;min-height:50px;padding:6px;gap:4px;font-size:12px;white-space:nowrap}
+.app-page .photo-nav button{font:inherit;font-size:13px;color:var(--ink);min-height:34px;min-width:32px;padding:0 6px;border:none;background:var(--panel-2);border-radius:8px;cursor:pointer}
+.app-page .photo-nav button:is([aria-label=下一张],[aria-label=上一张],[aria-label=放大],[aria-label=缩小]){font-size:20px;line-height:1}
+.app-page .photo-nav button:hover{background:var(--tint)}
+.app-page .photo-nav .photo-all{color:var(--cyan-bright)}
+.photo-tools [role=status]{overflow-wrap:anywhere;min-width:0}
+.photo-tools .photo-download{white-space:nowrap}
+@media(max-width:380px){.app-page .photo-nav button{min-width:27px;padding:0 4px}.photo-nav{gap:3px}.photo-tools{padding:0 7px;gap:5px}}
+.admin-page .settings-tabs{gap:4px;padding:0 12px}
+.admin-page .settings-tabs button{padding:11px 10px;white-space:nowrap}
+.admin-page .settings-shell strong{font-weight:600}
+.admin-page .connection summary{overflow-wrap:anywhere}
+.admin-page .prefs .pref-group{padding-block:11px}
+.admin-page .runtime-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px 14px;margin:12px 0;overflow-wrap:anywhere}
+.admin-page .quota-alert{display:inline-block;margin:4px 8px 0 0;color:#bb7417;font-size:12px}
+.admin-page .urgent,.library [data-manual]{color:#d95353}
+.admin-page .library [data-filter]{width:auto;max-width:55%}
+.library-actions{margin:10px 0 4px;gap:6px 14px}
+.library [data-photos]{margin-top:10px}
+.library article{display:flex;gap:9px;align-items:center;flex-wrap:wrap;padding:10px 0;border-top:1px solid var(--line)}
+.library article div{flex:1;min-width:120px;overflow-wrap:anywhere}
+.library article output:not(:empty),.library>output:not(:empty){display:block;flex-basis:100%;font-size:12px;margin-top:5px}
+.library a{color:var(--cyan-bright);text-decoration:none;cursor:pointer}
+.library .photo-open{font-size:12px}
+.library [data-audit-result] a{display:inline-block;margin-right:12px}
+.library [data-manual]>div{margin-top:6px;overflow-wrap:anywhere}
+.library-pages{border-top:1px solid var(--line);padding-top:6px}
+@media(max-width:430px){.admin-page .settings-tabs{gap:0;padding:0 5px}.admin-page .settings-tabs button{font-size:13px;padding:10px 8px}.library-actions{gap:4px 8px}}
+

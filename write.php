@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.6.4 */
+/* TxtHarbor-build:1.6.5 */
 /*
  * 162100 留言本衍生界面，原项目版权信息保留。
  * 作者：162100.com；仅供学习交流，禁用于商业目的。
@@ -14,7 +14,7 @@ require_once 'inc/entries.php';
 $web = text_v2_config_utf8($web);
 header('Content-Type: text/html; charset=UTF-8');
 if ($web['site_close'] === 1) { header('Location: 0.php'); exit; }
-$category = isset($_GET['subarea']) && is_numeric($_GET['subarea']) && isset($web['subarea'][$_GET['subarea']]) ? (int)$_GET['subarea'] : 0;
+$category = isset($_GET['subarea']) && is_numeric($_GET['subarea']) && isset($web['subarea'][$_GET['subarea']]) ? (int)$_GET['subarea'] : (int)array_key_first($web['subarea']);
 $isAdmin = th_admin_authorized();
 try { if (th_photo_allowed(th_photo_read())) th_access_session(); } catch (Throwable $e) { /* Text posting stays available. */ }
 th_photo_background();

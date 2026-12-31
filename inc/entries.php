@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.6.4 */
+/* TxtHarbor-build:1.6.5 */
 /** TxtHarbor v1.5 entry extension. Old byte-indexed record data is read-only. */
 require_once __DIR__.'/content.php';
 const TH_META_PREFIX = "<?php exit; ?>\n";
@@ -125,8 +125,27 @@ function th_metadata_update($callback) {
 function th_entry_id($loc, $len, $row) {
     return substr(hash('sha256', (string)$loc."\0".(string)$len."\0".(string)($row[0]??'')."\0".(string)($row[2]??'')), 0, 24);
 }
+// Compare the edit form snapshot, including settings, before changing any attachments.
+function th_entry_revision($entry) {
+    return hash('sha256',serialize(array_intersect_key($entry,array_flip([
+        'id','subject','content','expires_at','pinned','edited_at','password_hash','pending','area'
+    ]))));
+}
 function th_entry_find($id, $meta = null) {
     if (!is_string($id) || !preg_match('/^[a-f0-9]{24}$/D', $id)) return null;
+    $meta ??= th_metadata_read();
+    // A locator is a hint, never permission. Match the live index slot and recompute the ID.
+    $slot=$meta[$id]['slot']??null;
+    if (is_string($slot) && preg_match('/^\d+\|\d+$/D',$slot)) {
+        $index=@file_get_contents(dirname(__DIR__).'/data/index.txt');
+        $width=defined('INDEX_WIDTH')?INDEX_WIDTH:15;
+        if (is_string($index) && strlen($index)%$width===0) {
+            $at=strpos($index,str_pad($slot,$width));
+            if ($at!==false && $at%$width===0) {
+                foreach (th_entries_iter($meta,[$id=>true],false,$at) as $entry) return $entry;
+            }
+        }
+    }
     foreach (th_entries_iter($meta,[$id=>true]) as $entry) if ($entry['id'] === $id) return $entry;
     return null;
 }
@@ -135,25 +154,40 @@ function th_entries_scan($meta = null) {
     return iterator_to_array(th_entries_iter($meta), false);
 }
 /** Stream records so a detail lookup can stop as soon as the ID matches. */
-function th_entries_iter($meta = null, $wanted = null) {
+function th_entries_iter($meta = null, $wanted = null, $thin=false, $only=null, $strict=false) {
     if ($meta === null) $meta = th_metadata_read();
     $base = dirname(__DIR__).'/data';
     $idx = @fopen($base.'/index.txt', 'rb');
     $body = @fopen($base.'/file.php', 'rb');
-    if (!$idx || !$body) { if ($idx) fclose($idx); if ($body) fclose($body); return; }
+    if (!$idx || !$body) { if ($idx) fclose($idx); if ($body) fclose($body);
+        if ($strict) throw new RuntimeException('留言索引无法读取，已停止清理');
+        return; }
     $width = defined('INDEX_WIDTH') ? INDEX_WIDTH : 15;
     $size = @filesize($base.'/index.txt');
     if ($size === false || $size % $width !== 0) { fclose($idx); fclose($body); throw new RuntimeException('留言索引文件损坏'); }
     try {
-        for ($pos=0; $pos<$size; $pos+=$width) {
+        if ($only!==null && ($only<0 || $only%$width || fseek($idx,$only)!==0)) return;
+        for ($pos=$only??0; $pos<$size && ($only===null || $pos===$only); $pos+=$width) {
             $line = trim(fread($idx, $width));
-            if (!preg_match('/^(\d+)\|(\d+)$/D', $line, $parts)) continue;
+            if (!preg_match('/^(\d+)\|(\d+)$/D', $line, $parts)) {
+                if ($strict) throw new RuntimeException('留言数据不完整，已停止清理');
+                continue;
+            }
             $loc=(int)$parts[1]; $len=(int)$parts[2];
-            if ($loc < 15 || $len < 1 || $len > 10000000 || fseek($body, $loc) !== 0) continue;
+            if ($loc < 15 || $len < 1 || $len > 10000000 || fseek($body, $loc) !== 0) {
+                if ($strict) throw new RuntimeException('留言数据不完整，已停止清理');
+                continue;
+            }
             $raw = fread($body, $len);
-            if (strlen($raw) !== $len) continue;
+            if (strlen($raw) !== $len) {
+                if ($strict) throw new RuntimeException('留言数据不完整，已停止清理');
+                continue;
+            }
             $row = explode('|', $raw);
-            if (count($row)<3 || !preg_match('/^\d{10}/', $row[0])) continue;
+            if (count($row)<3 || !preg_match('/^\d{10}/', $row[0])) {
+                if ($strict) throw new RuntimeException('留言数据不完整，已停止清理');
+                continue;
+            }
             $id=th_entry_id($loc, $len, $row);
             // Skip decoding unselected bodies during a management request.
             if ($wanted !== null && !isset($wanted[$id])) continue;
@@ -162,6 +196,11 @@ function th_entries_iter($meta = null, $wanted = null) {
                 throw new RuntimeException('密码保护记录无效，已暂停访问');
             if (array_key_exists('expires_at', $props) && (!is_int($props['expires_at']) || $props['expires_at'] < 0))
                 throw new RuntimeException('留言有效期记录无效，已暂停访问');
+            if ($thin) {
+                yield ['id'=>$id,'loc'=>$loc,'len'=>$len,'pos'=>$pos,'area'=>$row[1],
+                    'pinned'=>!empty($props['pinned']),'expires_at'=>$props['expires_at']??0];
+                continue;
+            }
             $content=text_v2_message($row[2]);
             if (isset($props['content']) && is_string($props['content'])) $content['content']=$props['content'];
             if (isset($props['subject']) && is_string($props['subject'])) $content['subject']=$props['subject'];

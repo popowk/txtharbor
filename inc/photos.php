@@ -24,12 +24,12 @@ function th_meter_totals($s,$today) {
         foreach ($data as $key=>$n) $totals[$key]=($totals[$key]??0)+$n;
     return $totals;
 }
-function th_meter_charge($p,$c,$method,$obj) {
+function th_meter_charge($p,$c,$method,$obj,$units=1) {
     if ($method==='DELETE' && $p!=='qiniu') return;
     $charges=[];
     if ($p==='r2') {
         if ($method==='GET') $charges['reads']=[1,9000000,'R2 读取'];
-        else $charges['writes']=[1,900000,'R2 写入'];
+        else $charges['writes']=[$units,900000,'R2 写入'];
     } elseif ($method==='GET') {
         // Old objects lack individual sizes. Charge the maximum response in that case.
         $bytes=max(1,(int)($obj['size']??12582912));
@@ -40,7 +40,7 @@ function th_meter_charge($p,$c,$method,$obj) {
         }
     } elseif ($p==='qiniu') {
         // Reserve at least half the write budget for deletes.
-        $charges['qn_ops']=[1,$method==='DELETE'?90000:45000,'七牛写入与删除'];
+        $charges['qn_ops']=[$units,$method==='DELETE'?90000:45000,'七牛写入与删除'];
     }
     if (!$charges) return;
     th_photo_atomic(th_meter_path(),'th_meter_read',function(&$s)use($charges){
@@ -66,7 +66,63 @@ function th_photo_read() {
         !is_array($state=json_decode(substr($data,strlen(TH_META_PREFIX)),true)) || !isset($state['files'],$state['accounts']))
         throw new RuntimeException('图片索引异常，请检查 data/cloud_photos.php');
     foreach (TH_PHOTO_CAPS as $p=>$max) $state['limits'][$p]=max(1,min($max,(int)($state['limits'][$p]??$max)));
+    unset($state['_seek']);
     return $state+th_photo_defaults();
+}
+// Keep one atomic JSON file. A sorted fixed-width table points into the same snapshot.
+// Old releases can read the JSON and ignore _seek. Small indexes need no table.
+function th_photo_json($s) {
+    $flags=JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES;
+    if (count($s['files'])<64) return json_encode($s,$flags);
+    $offsets=[]; $body='';
+    foreach ($s['files'] as $id=>$file) {
+        if (!preg_match('/^[a-f0-9]{32}$/D',$id)) return json_encode($s,$flags);
+        $item=json_encode($file,$flags);
+        if ($body!=='') $body.=',';
+        $offsets[$id]=sprintf('%010d%08d',strlen($body),strlen($item)+35);
+        $body.='"'.$id.'":'.$item;
+    }
+    ksort($offsets,SORT_STRING);
+    $table=sprintf('%08d',count($offsets));
+    foreach ($offsets as $id=>$span) $table.=$id.$span;
+    $accounts=json_encode($s['accounts'],$flags);
+    unset($s['files'],$s['accounts']);
+    return '{"accounts":'.$accounts.',"_seek":"'.$table.'","files":{'.$body.'},'.substr(json_encode($s,$flags),1);
+}
+function th_photo_lookup($id) {
+    if (!is_string($id) || !preg_match('/^[a-f0-9]{32}$/D',$id)) return [null,[]];
+    $fp=@fopen(th_photo_path(),'rb');
+    if (!$fp) return [null,[]];
+    try {
+        $head=fread($fp,8192);
+        $start=TH_META_PREFIX.'{"accounts":';
+        $marker=',"_seek":"';
+        if (str_starts_with($head,$start) && ($pos=strpos($head,$marker))!==false) {
+            $accounts=json_decode(substr($head,strlen($start),$pos-strlen($start)),true);
+            $at=$pos+strlen($marker);
+            $n=(int)substr($head,$at,8);
+            $at+=8;
+            $base=$at+50*$n+strlen('","files":{');
+            $left=0; $right=$n-1;
+            while (is_array($accounts) && $left<=$right) {
+                $mid=intdiv($left+$right,2);
+                if (fseek($fp,$at+50*$mid)!==0 || strlen($row=fread($fp,50))!==50) break;
+                $cmp=strcmp(substr($row,0,32),$id);
+                if ($cmp<0) $left=$mid+1;
+                elseif ($cmp>0) $right=$mid-1;
+                else {
+                    $len=(int)substr($row,42);
+                    if ($len<36 || $len>65536 || fseek($fp,$base+(int)substr($row,32,10))!==0) break;
+                    $record=fread($fp,$len);
+                    $file=json_decode(substr($record,35),true);
+                    if (str_starts_with($record,'"'.$id.'":') && ($file['id']??null)===$id) return [$file,$accounts];
+                    break;
+                }
+            }
+        }
+    } finally {fclose($fp);}
+    $s=th_photo_read();
+    return [$s['files'][$id]??null,$s['accounts']];
 }
 // Never hold this lock while waiting for a cloud request.
 function th_photo_update($fn) {
@@ -81,7 +137,7 @@ function th_photo_atomic($path,$read,$fn) {
         $before=$s;
         $result=$fn($s);
         if ($s===$before) return $result;
-        $data=TH_META_PREFIX.json_encode($s,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+        $data=TH_META_PREFIX.($path===th_photo_path()?th_photo_json($s):json_encode($s,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES));
         $temp=dirname($path).'/photos_'.bin2hex(random_bytes(10)).'.php';
         if (@file_put_contents($temp,$data,LOCK_EX)!==strlen($data) || !@chmod($temp,0600) || !@rename($temp,$path))
             throw new RuntimeException('无法保存图片设置，请检查 data 目录权限');
@@ -103,13 +159,13 @@ function th_photo_ids($text) {
     return array_values(array_unique($m[1]));
 }
 function th_photo_stats($s,$p) {
-    $bytes=$count=$temp=$waiting=0;
+    $bytes=$count=$temp=$waiting=$reserved=0;
     foreach ($s['files'] as $img) if ($img['provider']===$p) {
         $bytes+=$img['size']; $count++; if ($img['entry']==='') $temp++;
     }
     foreach ($s['trash'] as $img) if ($img['provider']===$p) { $bytes+=$img['size']; $waiting++; }
-    foreach ($s['pending'] as $img) if ($img['provider']===$p) $bytes+=$img['size'];
-    return compact('bytes','count','temp','waiting');
+    foreach ($s['pending'] as $img) if ($img['provider']===$p) { $bytes+=$img['size']; $reserved++; }
+    return compact('bytes','count','temp','waiting','reserved');
 }
 function th_photo_number($input,$key,$min,$max) {
     $value=filter_var($input[$key]??null,FILTER_VALIDATE_INT);
@@ -184,11 +240,6 @@ function th_photo_encode($file,$s) {
 }
 function th_photo_reserve(&$s,$p,$id,$size,$charge) {
     $now=time();
-    // Interrupted transfers still consume space until their remote deletion succeeds.
-    foreach ($s['pending'] as $key=>$r) if ($r['at']<$now-900 && !empty($r['objects']) && isset($s['accounts'][$r['provider']])) {
-        th_photo_retire($s,$r);
-        unset($s['pending'][$key]);
-    }
     if (th_photo_stats($s,$p)['bytes']+$size>min(TH_PHOTO_CAPS[$p],$s['limits'][$p])*1000000) throw new ThPhotoQuota('已达本站设置的存储上限');
     if ($charge) {
         if (!th_photo_allowed($s) || $s['provider']!==$p) throw new RuntimeException('上传设置已变化，请刷新页面');
@@ -225,6 +276,7 @@ function th_photo_objects($nonce,$variants) {
 }
 // Upload every variant before publishing. Migrations require a successful read-back.
 function th_photo_store($p,$variants,$owner,$source=null) {
+    th_photo_recover_pending();
     $nonce=bin2hex(random_bytes(16));
     $id=$source['id']??$nonce;
     $size=array_sum(array_map('strlen',$variants));
@@ -233,14 +285,25 @@ function th_photo_store($p,$variants,$owner,$source=null) {
         $account=th_photo_reserve($s,$p,$nonce,$size,!$source);
         if (!$account) throw new RuntimeException('图片空间未配置');
         if ($p==='qiniu' && empty($account['traffic'])) throw new ThPhotoQuota('七牛直连下载额度未设置');
-        if ($p!=='imagekit') $s['pending'][$nonce]['objects']=$objects;
+        // Precharge the entire write set or nothing, even with concurrent uploads.
+        th_meter_charge($p,$account,'PUT',[],count($objects));
+        $s['pending'][$nonce]['objects']=$objects;
         return $account;
     });
-    $record=['provider'=>$p,'size'=>$size,'id'=>$id,'entry'=>$source['entry']??'','owner'=>$owner,'at'=>time(),'objects'=>[]];
+    $record=['provider'=>$p,'size'=>$size,'id'=>$id,'entry'=>$source['entry']??'','owner'=>$owner,'at'=>time(),'uploaded_at'=>$source['uploaded_at']??$source['at']??time(),'objects'=>[]];
     try {
         foreach ($variants as $name=>$bytes) {
             $object=$objects[$name];
-            try { $record['objects'][$name]=th_cloud_request($p,$account,'PUT',$object,$bytes); }
+            try {
+                if ($p==='imagekit') th_photo_update(function(&$s)use($nonce,$object){
+                    $s['pending'][$nonce]['inflight']=$object['path'];
+                });
+                $record['objects'][$name]=th_cloud_transport($p,$account,'PUT',$object,$bytes);
+                if ($p==='imagekit') th_photo_update(function(&$s)use($nonce,$record,$name){
+                    $s['pending'][$nonce]['objects'][$name]=$record['objects'][$name];
+                    unset($s['pending'][$nonce]['inflight']);
+                });
+            }
             catch (ThPhotoQuota $e) { throw $e; }
             catch (Throwable $e) {
                 if ($p!=='imagekit') $record['objects'][$name]=$object;
@@ -262,7 +325,9 @@ function th_photo_store($p,$variants,$owner,$source=null) {
         return $id;
     } catch (Throwable $error) {
         th_photo_update(function(&$s)use($nonce,$record){
+            $pending=$s['pending'][$nonce]??[];
             unset($s['pending'][$nonce]);
+            if (!empty($pending['inflight'])) th_photo_manual($s,$pending,$nonce,$pending['inflight']);
             if ($record['objects']) th_photo_retire($s,$record);
         });
         throw $error;
@@ -301,6 +366,7 @@ function th_photo_bind($body,$entry,$old='') {
 function th_photo_detach($entryIds,$keep=[]) {
     if (!is_file(th_photo_path())) return;
     th_photo_update(function(&$s)use($entryIds,$keep){
+        foreach ($entryIds as $key=>$_) unset($s['detaching'][$key]);
         foreach ($s['files'] as $id=>$file) if (isset($entryIds[$file['entry']]) && !in_array($id,$keep,true)) {
             th_photo_retire($s,$file); unset($s['files'][$id]);
         }
@@ -318,8 +384,95 @@ function th_photo_migrate($s,$from) {
     }
     return false;
 }
+// Never guess which bucket to delete from. Unconfirmed files remain counted.
+function th_photo_space($p,$c) {
+    $fields=$p==='r2'?['account','bucket']:($p==='qiniu'?['region','bucket']:['account']);
+    $parts=[$p];
+    foreach ($fields as $f) $parts[]=$c[$f]??'';
+    return hash('sha256',json_encode($parts));
+}
+function th_photo_manual(&$s,$r,$key,$path) {
+    $s['pending'][$key]=['provider'=>$r['provider'],'size'=>$r['size'],'at'=>$r['at'],'manual'=>$path];
+}
+function th_photo_stale($r) {
+    return !isset($r['manual']) && $r['at']<time()-900;
+}
+function th_photo_recover_pending() {
+    if (!is_file(th_photo_path())) return;
+    // This transaction must commit even when the next upload is refused for lack of space.
+    th_photo_update(function(&$s){
+        foreach ($s['pending'] as $key=>$r) {
+            if (!th_photo_stale($r)) continue;
+            $p=$r['provider'];
+            $c=$s['accounts'][$p]??null;
+            $objects=$r['objects']??[];
+            if (!$c || (isset($r['space']) && $r['space']!==th_photo_space($p,$c)) || !$objects) {
+                th_photo_manual($s,$r,$key,$r['inflight']??($objects['full']['path']??('txtharbor/'.$key)));
+                continue;
+            }
+            unset($s['pending'][$key]);
+            if ($p==='imagekit') {
+                $r['objects']=array_filter($objects,static fn($o)=>!empty($o['fileId']));
+                if (isset($r['inflight'])) th_photo_manual($s,$r,$key,$r['inflight']);
+                if (!$r['objects']) continue;
+            }
+            th_photo_retire($s,$r);
+        }
+    });
+}
+// Mark before changing the message index. If a later write fails, recheck the actual
+// message under the same site lock before queuing anything for cloud deletion.
+function th_photo_mark_detach($ids) {
+    if (!is_file(th_photo_path())) return;
+    th_photo_update(function(&$s)use($ids){
+        $targets=array_fill_keys($ids,true);
+        foreach ($s['files'] as $f) if (isset($targets[$f['entry']])) $s['detaching'][$f['entry']]=true;
+    });
+}
+function th_photo_audit($s,$only=null) {
+    $linked=[]; $missing=[]; $unused=[];
+    foreach (th_entries_iter(null,$only,false,null,true) as $entry) {
+        $eid=$entry['id'];
+        foreach (th_photo_ids($entry['content']) as $id) {
+            if (($s['files'][$id]['entry']??null)===$eid) $linked[$id]=true;
+            else $missing[$eid]=true;
+        }
+    }
+    foreach ($s['files'] as $id=>$f) {
+        if ($f['entry']==='' || ($only!==null && !isset($only[$f['entry']]))) continue;
+        if (!isset($linked[$id])) $unused[$id]=$f['entry'];
+    }
+    return ['missing'=>array_keys($missing),'unused'=>$unused];
+}
+function th_photo_reconcile($confirmed=null) {
+    $lock=@fopen(dirname(th_photo_path()).'/.th-write.lock','c');
+    if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) {
+        if ($lock) fclose($lock);
+        if ($confirmed!==null) throw new RuntimeException('有留言正在保存，请稍后核对');
+        return;
+    }
+    try {
+        $s=th_photo_read();
+        $targets=$s['detaching']??[];
+        if ($confirmed===null && !$targets) return;
+        $audit=th_photo_audit($s,$confirmed===null?$targets:null);
+        if ($confirmed!==null && !hash_equals(hash('sha256',serialize($audit['unused'])),$confirmed))
+            throw new RuntimeException('待清理列表已变化，请重新检查');
+        th_photo_update(function(&$state)use($audit,$targets) {
+            foreach ($audit['unused'] as $id=>$entry) {
+                if (($state['files'][$id]['entry']??null)!==$entry) continue;
+                th_photo_retire($state,$state['files'][$id]);
+                unset($state['files'][$id]);
+            }
+            foreach ($targets as $id=>$_) unset($state['detaching'][$id]);
+        });
+    } finally {fclose($lock);}
+}
+
 function th_photo_collect($limit=2,$force=false) {
     if (!is_file(th_photo_path())) return 0;
+    th_photo_recover_pending();
+    if (!empty(th_photo_read()['detaching'])) th_photo_reconcile();
     $done=0;
     for ($i=0;$i<$limit;$i++) {
         $job=th_photo_update(function(&$s)use($force) {
@@ -336,17 +489,26 @@ function th_photo_collect($limit=2,$force=false) {
         if (!$job) break;
         [$key,$file,$account]=$job;
         try {
-            foreach ($file['objects'] as $obj) th_cloud_request($file['provider'],$account,'DELETE',$obj);
+            foreach ($file['objects'] as $kind=>$obj) {
+                th_cloud_request($file['provider'],$account,'DELETE',$obj);
+                unset($file['objects'][$kind]);
+            }
             th_photo_update(function(&$s)use($key){unset($s['trash'][$key]);});
             $done++;
         } catch (Throwable $e) {
-            th_photo_update(function(&$s)use($key){$s['trash'][$key]['retry']=time()+600; unset($s['trash'][$key]['lease']);});
+            th_photo_update(function(&$s)use($key,$file){
+                $s['trash'][$key]['objects']=$file['objects'];
+                $s['trash'][$key]['retry']=time()+600;
+                unset($s['trash'][$key]['lease']);
+            });
             if ($force) throw $e;
         }
     }
     return $done;
 }
 function th_photo_due($s) {
+    if (!empty($s['detaching'])) return true;
+    foreach ($s['pending'] as $r) if (th_photo_stale($r)) return true;
     foreach ($s['trash'] as $file) if (max($file['retry'],$file['lease']??0)<=time()) return true;
     foreach ($s['files'] as $file) if ($file['entry']==='' && $file['at']<time()-$s['hours']*3600) return true;
     return false;
@@ -407,6 +569,87 @@ function th_photo_admin_input($action) {
         th_photo_reply(['ok'=>false,'code'=>'field_type','message'=>'设置字段格式错误，请刷新后台。'],400);
     return $packet['fields'];
 }
+// The management API exposes only display fields. Object paths are disclosed solely
+// for an administrator who needs to check an unresolved remote upload.
+function th_photo_inventory($s,$input) {
+    $size=12;
+    $filter=$input['provider']??'';
+    $items=[];
+    $byEntry=[];
+    foreach (array_reverse($s['files'],true) as $id=>$file) {
+        if ($filter!=='' && $filter!==$file['provider']) continue;
+        $items[$id]=$file;
+    }
+    $count=count($items); $pages=max(1,(int)ceil($count/$size));
+    $page=max(1,min($pages,(int)($input['page']??1)));
+    $items=array_slice($items,($page-1)*$size,$size,true);
+    $list=[];
+    foreach ($items as $file) if ($file['entry']!=='') $byEntry[$file['entry']]=true;
+    $titles=[];
+    if ($byEntry) foreach (th_entries_iter(null,$byEntry) as $entry) {
+        $titles[$entry['id']]=$entry['subject']!==''?$entry['subject']:'无标题留言';
+    }
+    foreach ($items as $id=>$file) {
+        $eid=$file['entry'];
+        $list[]=['id'=>$id,'provider'=>TH_CLOUDS[$file['provider']],'bytes'=>$file['size'],
+            'time'=>gmdate('Y-m-d H:i',($file['uploaded_at']??$file['at'])+28800),
+            'entry'=>$eid,'title'=>$eid===''?'未发布':($titles[$eid]??'未找到留言'),
+            'original'=>isset($file['objects']['original'])];
+    }
+    $manual=[];
+    foreach ($s['pending'] as $id=>$r) if (isset($r['manual'])) {
+        $p=$r['provider'];
+        $retry=isset($r['space'],$r['objects'],$s['accounts'][$p]) &&
+            $r['space']===th_photo_space($p,$s['accounts'][$p]) &&
+            ($p!=='imagekit' || !empty(array_values($r['objects'])[0]['fileId']));
+        $manual[]=['id'=>$id,'provider'=>TH_CLOUDS[$p],'path'=>$r['manual'],'retry'=>$retry];
+    }
+    return compact('list','count','page','pages','manual')+['waiting'=>count($s['trash'])];
+}
+function th_photo_manage($action,$s,$input) {
+    if ($action==='library') th_photo_reply(['ok'=>true]+th_photo_inventory($s,$input));
+    if ($action==='audit') {
+        $audit=th_photo_audit($s);
+        th_photo_reply(['ok'=>true,'missing'=>$audit['missing'],'unused'=>count($audit['unused']),
+            'proof'=>hash('sha256',serialize($audit['unused']))]);
+    }
+    if ($action==='reconcile') {
+        th_photo_reconcile($input['snapshot']??'');
+        th_photo_reply(['ok'=>true,'message'=>'已重新核对，残留图片已加入清理队列']);
+    }
+    if ($action==='inspect') {
+        $file=$s['files'][$input['id']??'']??null;
+        if (!$file) throw new RuntimeException('图片记录已变更');
+        $p=$file['provider'];
+        foreach ($file['objects'] as $kind=>$object) {
+            try { th_cloud_image($p,$s['accounts'][$p],$object); }
+            catch (ThPhotoQuota $e) { throw $e; }
+            catch (Throwable $e) {
+                $name=['original'=>'原图','full'=>'大图','small'=>'缩略图'][$kind]??'图片';
+                throw new RuntimeException($name.'读取失败，请检查云端文件或连接');
+            }
+        }
+        th_photo_reply(['ok'=>true,'message'=>'云端文件正常']);
+    }
+    if ($action==='resolve') {
+        $id=$input['id']??''; $retry=($input['method']??'')==='retry';
+        th_photo_update(function(&$state)use($id,$input,$retry){
+            $r=$state['pending'][$id]??null;
+            if (!isset($r['manual']) || $r['manual']!==($input['path']??null)) throw new RuntimeException('该记录已变化');
+            if ($retry) {
+                $p=$r['provider'];
+                if (empty($r['objects']) || !isset($state['accounts'][$p]) ||
+                    ($r['space']??'')!==th_photo_space($p,$state['accounts'][$p]) ||
+                    ($p==='imagekit' && empty(array_values($r['objects'])[0]['fileId'])))
+                    throw new RuntimeException('无法确认原空间，请先到云端人工核查');
+                th_photo_retire($state,$r);
+            } elseif (($input['method']??'')!=='confirmed-absent') throw new RuntimeException('需要先核实云端文件');
+            unset($state['pending'][$id]);
+        });
+        th_photo_reply(['ok'=>true,'message'=>$retry?'已加入清理队列':'已解除预留']);
+    }
+}
+
 function th_photo_endpoint($web) {
     header('Cache-Control: private, no-store, max-age=0');
     header('X-Content-Type-Options: nosniff');
@@ -416,11 +659,10 @@ function th_photo_endpoint($web) {
     $admin=th_admin_authorized();
     try {
         if ($web['site_close']===1 && !$admin) {http_response_code(404);exit;}
-        $s=th_photo_read();
         $download=$action==='download';
         if (($action==='view' || $download) && $_SERVER['REQUEST_METHOD']==='GET') {
             $id=$_GET['photo']??'';
-            $file=is_string($id)?($s['files'][$id]??null):null;
+            [$file,$accounts]=th_photo_lookup($id);
             $entry=$file && $file['entry']!=='' ? th_entry_find($file['entry']) : null;
             if (!$entry || !th_entry_public_content($entry) || !in_array($id,th_photo_ids($entry['content']),true)) {
                 http_response_code(404);exit;
@@ -432,7 +674,7 @@ function th_photo_endpoint($web) {
             $object=$download?$best:$file['objects'][isset($_GET['small'])?'small':'full'];
             $mime=th_cloud_type($object['path']);
             if (!$download && $mime!=='image/webp') {http_response_code(404);exit;}
-            $data=th_cloud_image($p,$s['accounts'][$p],$object);
+            $data=th_cloud_image($p,$accounts[$p],$object);
             header('Content-Type: '.$mime);
             if ($download) {
                 $suffix=$original?'original':'preview';
@@ -447,6 +689,7 @@ function th_photo_endpoint($web) {
             echo $data;exit;
         }
         if ($_SERVER['REQUEST_METHOD']!=='POST') {http_response_code(405);exit;}
+        $s=th_photo_read();
         if ($action==='upload') {
             $token=$_POST['csrf']??null;
             if (empty($_POST) && empty($_FILES)) throw new RuntimeException('请求过大，请检查 PHP post_max_size');
@@ -463,6 +706,7 @@ function th_photo_endpoint($web) {
         }
         if (!$admin) th_photo_reply(['ok'=>false,'code'=>'session','message'=>'管理员会话已失效，请重新登录'],401);
         $input=th_photo_admin_input($action);
+        th_photo_manage($action,$s,$input);
         if ($action==='save' || $action==='verify' || $action==='test') {
             $p=$input['provider']??'';
             $before=is_string($p)?($s['accounts'][$p]??null):null;
@@ -517,7 +761,7 @@ function th_photo_editor() {
     <div class="photo-picker" data-count="<?= (int)$s['count'] ?>" data-mb="<?= th_photo_max_bytes($s)/1048576 ?>" data-token="<?= text_v2_html($token) ?>">
       <input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
       <button type="button" class="tool-button photo-choose"><svg viewBox="0 0 24 24" class="th-icon" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m4 18 5-4 3 2 4-5 5 6"/></svg>添加图片</button>
-      <small>可粘贴或拖入 · 每条 <?= (int)$s['count'] ?> 张 · 单张 <?= round(th_photo_max_bytes($s)/1048576,2) ?> MB</small>
+      <small>粘贴或拖入 · 提交时上传 · 每条 <?= (int)$s['count'] ?> 张 · 单张 <?= round(th_photo_max_bytes($s)/1048576,2) ?> MB</small>
       <small class="photo-original-note">可查看留言的人能下载原图，原图可能包含拍摄地点等信息。</small>
       <div class="photo-list" aria-live="polite"></div>
     </div>

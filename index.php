@@ -1,5 +1,5 @@
 <?php
-/* TxtHarbor-build:1.6.4 */
+/* TxtHarbor-build:1.6.5 */
 
 /*
 * 程序名称：162100留言本（吧）
@@ -166,9 +166,9 @@ if (isset($_GET['pn'])) {
 }
 
 // Metadata-driven index ordering: pin first, then selected order; exclude expired for guests.
-try { $th_visible_entries = th_archive_entries(th_entries_iter($th_meta), $sort_order); }
+try { $th_visible_entries = th_archive_entries(th_entries_iter($th_meta,null,true), $sort_order); }
 catch (Throwable $e) { http_response_code(503); exit('留言索引读取失败，请检查文件完整性。'); }
-unset($th_meta);
+
 $n = count($th_visible_entries);
 $p = max(1, min((int)($_GET['p'] ?? 1), max(1, (int)ceil($n / $web['pagesize']))));
 $recent_focus_id = '';
@@ -305,7 +305,10 @@ if ($n > 0) {
     $thisyear = gmdate("Y", time() + floatval($web["time_pos"]) * 3600);
     $page_items = array_slice($th_visible_entries, ($p - 1) * $web['pagesize'], $web['pagesize']);
     unset($th_visible_entries);
-    foreach ($page_items as $entry) $text .= get_list($entry);
+    foreach ($page_items as $item) {
+        foreach (th_entries_iter($th_meta,[$item['id']=>true],false,$item['pos']) as $entry) $text .= get_list($entry);
+    }
+    unset($th_meta);
     $text .= get_page_foot($n, $web['pagesize'], $p);
 } else {
 	$text .= '
