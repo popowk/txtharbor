@@ -409,6 +409,7 @@ async function checkPhotos(browser,errors) {
   const reply=await published.json();
   assert.ok(reply.ok,reply.message);
   await page.waitForURL(/focus=/);
+  assert.equal(fs.readdirSync(path.join(root,'fake-bucket')).length,9);
   const link=page.locator('.photo-open').first();
   const image=await link.getAttribute('href');
   const downloadPath='/'+image.replace('media=view','media=download');
@@ -529,6 +530,7 @@ async function checkPhotos(browser,errors) {
   await page.waitForURL(/saved=1/);
   assert.equal((await guest.request.get('/'+image)).status(),404);
   assert.equal((await guest.request.get(downloadPath)).status(),404);
+  assert.equal(fs.readdirSync(path.join(root,'fake-bucket')).length,6);
   const next=await page.locator('.photo-open').first().getAttribute('href');
   assert.equal((await guest.request.get('/'+next)).status(),200);
   page.on('dialog',d=>d.accept());
@@ -539,9 +541,12 @@ async function checkPhotos(browser,errors) {
   assert.equal((await guest.request.get('/'+next.replace('media=view','media=download'))).status(),404);
   const index=JSON.parse(fs.readFileSync(path.join(root,'data/cloud_photos.php'),'utf8').split('\n')[1]);
   assert.equal(Object.keys(index.trash).length,0);
-  assert.equal(Object.keys(index.files).length,2);
-  assert.ok(Object.values(index.files).every(f=>f.entry===''));
-  assert.equal(fs.readdirSync(path.join(root,'fake-bucket')).length,6);
+  // Files removed during composition were never uploaded. The three published
+  // images have now been removed by one edit and one message deletion.
+  assert.equal(Object.keys(index.files).length,0);
+  assert.equal(Object.keys(index.pending).length,0);
+  assert.equal(Object.keys(index.detaching||{}).length,0);
+  assert.equal(fs.readdirSync(path.join(root,'fake-bucket')).length,0);
   console.log('PASS: compact cloud settings, secret masking, private image-only publishing, clipboard, drop, removal, unlock and deletion');
   await guest.context().close();await page.context().close();
 }
